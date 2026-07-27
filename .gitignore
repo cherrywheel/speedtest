@@ -1,0 +1,54 @@
+# Build directories
+build/
+build-*/
+cmake_build/
+cmake-build-*/
+bin/
+out/
+
+# In-source CMake build artifacts
+CMakeCache.txt
+CMakeFiles/
+Makefile
+cmake_install.cmake
+install_manifest.txt
+SpeedTestConfig.h
+compile_commands.json
+CompileFlags.txt
+
+# Binary executable
+SpeedTest
+
+# Compiled Object files
+*.slo
+*.lo
+*.o
+*.obj
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Compiled Dynamic & Static libraries
+*.so
+*.dylib
+*.dll
+*.lai
+*.la
+*.a
+*.lib
+
+# Executables
+*.exe
+*.out
+*.app
+
+# Local keys & IDEs
+.ssh_key*
+.claude/
+.idea/
+.vs/
+.vscode/
+*.swp
+*~
+.DS_Store

@@ -1,0 +1,21 @@
+#compdef SpeedTest
+# Completions for SpeedTest++
+
+_arguments -s -S \
+  '(- *)'{-h,--help}'[show help and exit]' \
+  {-l,--latency}'[latency test only]' \
+  '--quality[line quality test only]' \
+  {-d,--download}'[download test only]' \
+  {-u,--upload}'[upload test only]' \
+  {-s,--share}'[print a URL to the results image]' \
+  {-i,--insecure}'[skip SSL certificate verification]' \
+  '(-n --no-select)'{-S,--select}'[pick the server interactively (default in a terminal)]' \
+  '(-S --select)'{-n,--no-select}'[skip the picker, take the lowest-ping server]' \
+  {-L,--list=}'[list the nearest servers with their ping and exit]::server count:' \
+  {-y,--last}'[show the most recent saved result, no test]' \
+  {-H,--history=}'[show the last N saved results, no test]::result count:' \
+  {-Y,--yandex}'[test against Yandex Internetometer (for RU networks)]' \
+  {-c,--city=}'[only servers matching this city/sponsor/host]:name:' \
+  {-t,--test-server=}'[run against a specific server]:host\:port:_hosts' \
+  '--quality-server=[line quality test against a specific server]:host\:port:_hosts' \
+  {-o,--output=}'[output type]:type:((verbose\:"human readable (default)" text\:"KEY=value lines" json\:"single JSON object"))'
