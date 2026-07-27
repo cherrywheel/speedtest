@@ -174,3 +174,6 @@ docker run --rm -it speedtest
 
 SpeedTest++ is released under the [MIT License](LICENSE).
 
+## Future Functions
+
+Make usable binary file
