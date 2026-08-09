@@ -113,18 +113,38 @@ const Palette& palette() {
 
 // -------------------------------------------------------------- tcp plumbing
 
+// Handles "host:port", bare hosts and IPv6 literals ("[::1]:8080", "::1").
 std::pair<std::string, int> splitHostPort(const std::string& hostport) {
-    size_t pos = hostport.find(':');
-    if (pos == std::string::npos)
-        return std::make_pair(hostport, 8080);
+    const int default_port = 8080;
+    std::string host = hostport, port;
 
-    int port = 8080;
-    try {
-        port = std::stoi(hostport.substr(pos + 1));
-    } catch (...) {
-        port = 8080;
+    if (!hostport.empty() && hostport[0] == '[') {
+        size_t end = hostport.find(']');
+        if (end == std::string::npos)
+            return std::make_pair(hostport, default_port);
+        host = hostport.substr(1, end - 1);
+        if (end + 2 < hostport.size() && hostport[end + 1] == ':')
+            port = hostport.substr(end + 2);
+    } else {
+        size_t colon = hostport.find(':');
+        if (colon != std::string::npos && hostport.find(':', colon + 1) == std::string::npos) {
+            host = hostport.substr(0, colon);
+            port = hostport.substr(colon + 1);
+        }
     }
-    return std::make_pair(hostport.substr(0, pos), port);
+
+    if (port.empty())
+        return std::make_pair(host, default_port);
+
+    int parsed = default_port;
+    try {
+        parsed = std::stoi(port);
+    } catch (...) {
+        parsed = default_port;
+    }
+    if (parsed <= 0 || parsed > 65535)
+        parsed = default_port;
+    return std::make_pair(host, parsed);
 }
 
 bool waitReady(int fd, bool for_write, int timeout_ms) {

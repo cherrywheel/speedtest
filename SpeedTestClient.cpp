@@ -1,5 +1,8 @@
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/select.h>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -65,6 +68,16 @@ void SpeedTestClient::close() {
 
 // It executes PING command
 bool SpeedTestClient::ping(long &millisec) {
+    long microsec = 0;
+    if (!pingMicros(microsec))
+        return false;
+    millisec = microsec / 1000;
+    return true;
+}
+
+// Same exchange, without rounding the round-trip down to whole milliseconds:
+// on a fast link every sample would otherwise read as 0 ms.
+bool SpeedTestClient::pingMicros(long &microsec) {
     if (!mSocketFd)
         return false;
 
@@ -72,16 +85,18 @@ bool SpeedTestClient::ping(long &millisec) {
     std::string reply;
 
     auto start = std::chrono::steady_clock::now();
-    cmd << "PING " << start.time_since_epoch().count();
+    cmd << "PING " << std::chrono::duration_cast<std::chrono::milliseconds>(
+                          start.time_since_epoch()).count();
 
     if (!SpeedTestClient::writeLine(mSocketFd, cmd.str())){
+        close();
         return false;
     }
 
     if (SpeedTestClient::readLine(mSocketFd, reply)){
         if (reply.substr(0, 5) == "PONG "){
             auto stop = std::chrono::steady_clock::now();
-            millisec = std::chrono::duration_cast<std::chrono::milliseconds>(stop - start).count();
+            microsec = std::chrono::duration_cast<std::chrono::microseconds>(stop - start).count();
             return true;
         }
     }
@@ -178,54 +193,72 @@ bool SpeedTestClient::upload(const long size, const long chunk_size, long &milli
 }
 
 bool SpeedTestClient::mkSocket() {
-    mSocketFd = socket(AF_INET, SOCK_STREAM, 0);
+    auto hostp = hostport();
 
-    if (mSocketFd < 0){
+    // AF_UNSPEC so IPv6-only servers (and IPv6-only clients) work; the old
+    // gethostbyname path could only ever produce an IPv4 address.
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family   = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+
+    char portbuf[16];
+    snprintf(portbuf, sizeof(portbuf), "%d", hostp.second);
+
+    struct addrinfo *res = nullptr;
+    if (getaddrinfo(hostp.first.c_str(), portbuf, &hints, &res) != 0 || res == nullptr){
         mSocketFd = 0;
         return false;
     }
 
-    auto hostp = hostport();
-#if __APPLE__
-    struct hostent *server = gethostbyname(hostp.first.c_str());
-    if (server == nullptr) {
-        close();
+    int fd = -1;
+    for (struct addrinfo *p = res; p != nullptr; p = p->ai_next){
+        fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+        if (fd < 0)
+            continue;
+
+        // Connect without blocking forever on a filtered host, then hand a
+        // plain blocking socket to the transfer code.
+        int flags = ::fcntl(fd, F_GETFL, 0);
+        ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+
+        bool connected = ::connect(fd, p->ai_addr, p->ai_addrlen) == 0;
+
+        if (!connected && errno == EINPROGRESS){
+            fd_set writable;
+            FD_ZERO(&writable);
+            FD_SET(fd, &writable);
+
+            struct timeval tv;
+            tv.tv_sec  = SPEED_TEST_CONNECT_TIMEOUT_SEC;
+            tv.tv_usec = 0;
+
+            if (::select(fd + 1, nullptr, &writable, nullptr, &tv) > 0){
+                int err = 0;
+                socklen_t len = sizeof(err);
+                connected = ::getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) == 0 && err == 0;
+            }
+        }
+
+        ::fcntl(fd, F_SETFL, flags);
+
+        if (connected)
+            break;
+
+        ::close(fd);
+        fd = -1;
+    }
+    freeaddrinfo(res);
+
+    if (fd < 0){
+        mSocketFd = 0;
         return false;
     }
-#else
-    struct hostent server;
-    char tmpbuf[BUFSIZ];
-    struct hostent *result = nullptr;
-    int errnop;
-    // A failed lookup can report success and simply leave `result` empty, so
-    // both have to be checked before touching `server`.
-    if (gethostbyname_r(hostp.first.c_str(), &server, (char *)&tmpbuf, BUFSIZ, &result, &errnop)
-        || result == nullptr) {
-        close();
-        return false;
-    }
-#endif
 
-    int portno = hostp.second;
-    struct sockaddr_in serv_addr{};
-    memset(&serv_addr, 0, sizeof(serv_addr));
-    serv_addr.sin_family = AF_INET;
-
-#if __APPLE__
-    memcpy(&serv_addr.sin_addr.s_addr, server->h_addr, (size_t)server->h_length);
-#else
-    memcpy(&serv_addr.sin_addr.s_addr, server.h_addr, (size_t)server.h_length);
-#endif
-
-    serv_addr.sin_port = htons(static_cast<uint16_t>(portno));
-
-    /* Dial */
-    if (::connect(mSocketFd, (struct sockaddr*)&serv_addr, sizeof(serv_addr)) < 0){
-        close();
-        return false;
-    }
+    mSocketFd = fd;
     return true;
 }
+
 
 
 float SpeedTestClient::version() {
@@ -279,11 +312,35 @@ bool SpeedTestClient::versionAtLeast(const std::string &version, const std::stri
 }
 
 const std::pair<std::string, int> SpeedTestClient::hostport() {
-    std::string targetHost = mServerInfo.host;
-    std::size_t found = targetHost.find(':');
-    std::string host  = targetHost.substr(0, found);
-    std::string port  = targetHost.substr(found + 1, targetHost.length() - found);
-    return std::pair<std::string, int>(host, std::atoi(port.c_str()));
+    const std::string target = mServerInfo.host;
+    const int default_port = 8080;
+
+    std::string host = target;
+    std::string port;
+
+    if (!target.empty() && target[0] == '['){
+        // Bracketed IPv6 literal: [2606:9340:1002::10]:8080
+        std::size_t end = target.find(']');
+        if (end == std::string::npos)
+            return std::pair<std::string, int>(target, default_port);
+
+        host = target.substr(1, end - 1);
+        if (end + 2 < target.length() && target[end + 1] == ':')
+            port = target.substr(end + 2);
+    } else {
+        std::size_t colon = target.find(':');
+        // More than one colon and no brackets: a bare IPv6 literal, not host:port.
+        if (colon != std::string::npos && target.find(':', colon + 1) == std::string::npos){
+            host = target.substr(0, colon);
+            port = target.substr(colon + 1);
+        }
+    }
+
+    int portno = port.empty() ? default_port : std::atoi(port.c_str());
+    if (portno <= 0 || portno > 65535)
+        portno = default_port;
+
+    return std::pair<std::string, int>(host, portno);
 }
 
 bool SpeedTestClient::readLine(int &fd, std::string &buffer) {

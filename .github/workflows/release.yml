@@ -10,12 +10,10 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
-    name: Build and Create Release
+  # Sanity check on the ordinary, dynamically linked build path.
+  build-check:
+    name: Build check (dynamic)
     runs-on: ubuntu-latest
-    env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE20: false
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,24 +21,131 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config libcurl4-openssl-dev libxml2-dev libssl-dev
+          sudo apt-get install -y build-essential cmake pkg-config \
+            libcurl4-openssl-dev libxml2-dev libssl-dev
 
-      - name: Build SpeedTest
+      - name: Build
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
+          cmake --build build --parallel
 
-      - name: Package Binary
+      - name: Smoke test
+        run: ./build/SpeedTest --help
+
+  # Release artifacts are fully static so they run on any Linux, regardless of
+  # the target's libcurl/libxml2/glibc versions.
+  build-static:
+    name: Static binary (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            platform: linux/amd64
+          - arch: aarch64
+            platform: linux/arm64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build fully static binary
         run: |
-          mkdir -p dist
-          cp build/SpeedTest dist/SpeedTest-linux-x86_64
-          tar -czvf dist/SpeedTest-linux-x86_64.tar.gz -C build SpeedTest
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            -f Dockerfile.static \
+            --output type=local,dest=out .
+
+      - name: Verify the binary is static and runs
+        run: |
+          file out/SpeedTest
+          file out/SpeedTest | grep -q "statically linked" || {
+            echo "::error::binary is not statically linked"; exit 1; }
+          # binfmt is registered by setup-qemu-action, so the aarch64 build runs here too
+          out/SpeedTest --help > /dev/null
+          echo "OK: static and runnable"
+
+      - name: Package
+        run: |
+          mkdir -p dist pkg/completions
+          install -m 755 out/SpeedTest "dist/SpeedTest-linux-${{ matrix.arch }}"
+
+          install -m 755 out/SpeedTest pkg/SpeedTest
+          cp README.md CHANGELOG.md LICENSE pkg/
+          cp completions/SpeedTest.fish completions/_SpeedTest pkg/completions/
+          tar -czf "dist/SpeedTest-linux-${{ matrix.arch }}.tar.gz" -C pkg .
+
+          cd dist && sha256sum ./* > "SHA256SUMS-${{ matrix.arch }}.txt"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpeedTest-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Create Release
+    needs: [build-check, build-static]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Collect checksums
+        run: |
+          cd artifacts
+          cat SHA256SUMS-*.txt > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
+          ls -l
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/       { exit }
+            found                   { print }
+          ' CHANGELOG.md > notes.md
+
+          # Trim leading/trailing blank lines
+          sed -i -e '/./,$!d' notes.md
+
+          if [ -s notes.md ]; then
+            echo "generate=false" >> "$GITHUB_OUTPUT"
+            echo "Release notes for $version:"; cat notes.md
+          else
+            # body_path must always point at a real file, so leave a pointer and
+            # let the action append its own generated notes.
+            echo "See [CHANGELOG.md](CHANGELOG.md)." > notes.md
+            echo "generate=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::no CHANGELOG.md section for $version, falling back to generated notes"
+          fi
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: notes.md
+          generate_release_notes: ${{ steps.notes.outputs.generate }}
+          fail_on_unmatched_files: true
           files: |
-            dist/SpeedTest-linux-x86_64
-            dist/SpeedTest-linux-x86_64.tar.gz
+            artifacts/SpeedTest-linux-*
+            artifacts/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

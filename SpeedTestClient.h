@@ -19,6 +19,7 @@ public:
 
     bool connect();
     bool ping(long &millisec);
+    bool pingMicros(long &microsec);
     bool upload(long size, long chunk_size, long &millisec);
     bool download(long size, long chunk_size, long &millisec);
     float version();

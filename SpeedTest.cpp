@@ -1,8 +1,10 @@
 #include <cmath>
+#include <initializer_list>
 #include <iomanip>
 #include <atomic>
 #include "SpeedTest.h"
 #include "MD5Util.h"
+#include "CaCerts.h"
 #include <netdb.h>
 #include "json.h"
 
@@ -31,6 +33,9 @@ bool SpeedTest::ipInfo(IPInfo& info) {
 
     std::stringstream oss;
     auto code = httpGet(SPEED_TEST_IP_INFO_API_URL, oss);
+    if (code != CURLE_OK)
+        mLastError = curl_easy_strerror(code);
+
     if (code == CURLE_OK){
         auto values = SpeedTest::parseJSON(oss.str());
         mIpInfo = IPInfo();
@@ -174,6 +179,10 @@ bool SpeedTest::uploadSpeed(const ServerInfo &server, const TestConfig &config, 
     return true;
 }
 
+const std::string &SpeedTest::lastError() const {
+    return mLastError;
+}
+
 const long &SpeedTest::latency() {
     return mLatency;
 }
@@ -202,6 +211,62 @@ bool SpeedTest::jitter(const ServerInfo &server, long& result, const int sample)
     return true;
 }
 
+
+// Line quality: a burst of pings against one server, reporting the spread,
+// the jitter and how many replies never came back.
+bool SpeedTest::lineQuality(const ServerInfo &server, QualityResult &result, const int samples,
+                            std::function<void(bool)> cb) {
+    auto client = SpeedTestClient(server);
+    if (!client.connect())
+        return false;
+
+    std::vector<double> rtts;
+    int sent = 0;
+
+    for (int i = 0; i < samples; i++){
+        long microsec = 0;
+        sent++;
+
+        if (client.pingMicros(microsec)){
+            rtts.push_back(microsec / 1000.0);
+            if (cb)
+                cb(true);
+            continue;
+        }
+
+        // A failed ping closes the socket: reconnect so the rest of the burst
+        // still gets measured, and count this one as lost.
+        if (cb)
+            cb(false);
+        client.close();
+        if (!client.connect())
+            break;
+    }
+    client.close();
+
+    if (rtts.empty())
+        return false;
+
+    double sum = 0, min = rtts[0], max = rtts[0];
+    for (auto rtt : rtts){
+        sum += rtt;
+        if (rtt < min) min = rtt;
+        if (rtt > max) max = rtt;
+    }
+
+    double jitter_sum = 0;
+    for (size_t i = 1; i < rtts.size(); i++)
+        jitter_sum += std::abs(rtts[i] - rtts[i - 1]);
+
+    result.sent      = sent;
+    result.received  = static_cast<int>(rtts.size());
+    result.min_ms    = min;
+    result.max_ms    = max;
+    result.avg_ms    = sum / rtts.size();
+    result.jitter_ms = rtts.size() > 1 ? jitter_sum / (rtts.size() - 1) : 0;
+    result.loss_pct  = sent > 0 ? (100.0 * (sent - result.received)) / sent : 0;
+    return true;
+}
 
 bool SpeedTest::share(const ServerInfo& server, std::string& image_url) {
     std::stringstream hash;
@@ -381,6 +446,13 @@ CURLcode SpeedTest::httpPost(const std::string &url, const std::string &postdata
 CURL *SpeedTest::curl_setup(CURL *handler) {
     CURL* curl = handler == nullptr ? curl_easy_init() : handler;
     if (curl){
+        // Point curl at whatever trust store this host has, so a binary built
+        // elsewhere (static builds especially) still verifies certificates.
+        if (!cacerts::bundleFile().empty())
+            curl_easy_setopt(curl, CURLOPT_CAINFO, cacerts::bundleFile().c_str());
+        else if (!cacerts::bundleDir().empty())
+            curl_easy_setopt(curl, CURLOPT_CAPATH, cacerts::bundleDir().c_str());
+
         if (curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &writeFunc) == CURLE_OK
             && curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 1L) == CURLE_OK
             && curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L) == CURLE_OK
@@ -424,13 +496,34 @@ std::map<std::string, std::string> SpeedTest::parseJSON(const std::string &data)
     json::JSON obj;
 
     obj = json::JSON::Load(data);
+
+    // ipapi.is answers in two shapes: the nested one ({"location":{...},
+    // "company":{...}}) and the flat one ({"lat":..,"cc":..,"company_name":..}).
+    // Read whichever arrived, so a change on their side does not silently
+    // leave us at latitude 0 (which made every server ~9000 km away).
+    auto firstOf = [](std::initializer_list<std::string> candidates) {
+        for (const auto &value : candidates)
+            if (!value.empty() && value != "null")
+                return value;
+        return std::string();
+    };
+
     try {
         map["ip_address"] = obj["ip"].ToString();
-        map["isp"] = obj["company"]["name"].ToString();
-        map["lat"] = obj["location"]["latitude"].dump();
-        map["lon"] = obj["location"]["longitude"].dump();
-        map["city"] = obj["location"]["city"].ToString();
-        map["country_code"] = obj["location"]["country_code"].ToString();
+
+        map["isp"] = firstOf({obj["company"]["name"].ToString(),
+                              obj["company_name"].ToString(),
+                              obj["asn"]["org"].ToString(),
+                              obj["asn_org"].ToString()});
+
+        map["lat"] = firstOf({obj["location"]["latitude"].dump(), obj["lat"].dump()});
+        map["lon"] = firstOf({obj["location"]["longitude"].dump(), obj["lon"].dump()});
+
+        map["city"] = firstOf({obj["location"]["city"].ToString(), obj["city"].ToString()});
+
+        map["country_code"] = firstOf({obj["location"]["country_code"].ToString(),
+                                       obj["cc"].ToString(),
+                                       obj["country_code"].ToString()});
     } catch(...) {}
 
     return map;

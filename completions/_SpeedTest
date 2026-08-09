@@ -4,7 +4,7 @@
 _arguments -s -S \
   '(- *)'{-h,--help}'[show help and exit]' \
   {-l,--latency}'[latency test only]' \
-  '--quality[line quality test only]' \
+  {-q,--quality}'[line quality: latency spread, jitter, packet loss]' \
   {-d,--download}'[download test only]' \
   {-u,--upload}'[upload test only]' \
   {-s,--share}'[print a URL to the results image]' \
@@ -17,5 +17,5 @@ _arguments -s -S \
   {-Y,--yandex}'[test against Yandex Internetometer (for RU networks)]' \
   {-c,--city=}'[only servers matching this city/sponsor/host]:name:' \
   {-t,--test-server=}'[run against a specific server]:host\:port:_hosts' \
-  '--quality-server=[line quality test against a specific server]:host\:port:_hosts' \
+  {-Q,--quality-server=}'[run the line quality test against a specific server]:host\:port:_hosts' \
   {-o,--output=}'[output type]:type:((verbose\:"human readable (default)" text\:"KEY=value lines" json\:"single JSON object"))'

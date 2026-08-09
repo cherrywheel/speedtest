@@ -4,7 +4,7 @@ complete -c SpeedTest -f
 
 complete -c SpeedTest -s h -l help      -d 'Show help and exit'
 complete -c SpeedTest -s l -l latency   -d 'Latency test only'
-complete -c SpeedTest -l quality        -d 'Line quality test only'
+complete -c SpeedTest -s q -l quality   -d 'Line quality: latency spread, jitter, packet loss'
 complete -c SpeedTest -s d -l download  -d 'Download test only'
 complete -c SpeedTest -s u -l upload    -d 'Upload test only'
 complete -c SpeedTest -s s -l share     -d 'Print a URL to the results image'

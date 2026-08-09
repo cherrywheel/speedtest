@@ -37,10 +37,13 @@ public:
     const ServerInfo bestServerWithin(const std::vector<ServerInfo>& candidates, int sample_size = 5, std::function<void(bool)> cb = nullptr);
     bool setServer(ServerInfo& server);
     void setInsecure(bool insecure = false);
+    const std::string& lastError() const;
     const long &latency();
     bool downloadSpeed(const ServerInfo& server, const TestConfig& config, double& result, std::function<void(bool, double)> cb = nullptr);
     bool uploadSpeed(const ServerInfo& server, const TestConfig& config, double& result, std::function<void(bool, double)> cb = nullptr);
     bool jitter(const ServerInfo& server, long& result, int sample = 40);
+    bool lineQuality(const ServerInfo& server, QualityResult& result,
+                     int samples = SPEED_TEST_QUALITY_SAMPLE_SIZE, std::function<void(bool)> cb = nullptr);
     bool share(const ServerInfo& server, std::string& image_url);
 private:
     bool fetchServers(const std::string& url,  std::vector<ServerInfo>& target, int &http_code);
@@ -62,7 +65,10 @@ private:
     double mUploadSpeed;
     double mDownloadSpeed;
     std::string mMinSupportedServer;
-    bool strict_ssl_verify;
+    // Must default to on: an uninitialised value made certificate
+    // verification depend on whatever was on the stack.
+    bool strict_ssl_verify = true;
+    std::string mLastError;
 };
 
 

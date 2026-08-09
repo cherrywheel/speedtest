@@ -27,6 +27,17 @@ struct ServerInfo {
     float distance;
 };
 
+// Line quality over a burst of pings: spread, jitter and how many were lost.
+struct QualityResult {
+    double min_ms    = -1;
+    double avg_ms    = -1;
+    double max_ms    = -1;
+    double jitter_ms = -1;
+    int    sent      = 0;
+    int    received  = 0;
+    double loss_pct  = 0;
+};
+
 struct TestConfig {
     long start_size;
     long max_size;

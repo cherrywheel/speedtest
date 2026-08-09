@@ -5,6 +5,7 @@
 
 #include "Internetometer.h"
 #include "json.h"
+#include "CaCerts.h"
 
 #include <atomic>
 #include <chrono>
@@ -55,6 +56,12 @@ CURL* mkHandle(bool insecure) {
     curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(c, CURLOPT_NOPROGRESS, 1L);
     curl_easy_setopt(c, CURLOPT_REFERER, "https://yandex.ru/internet");
+    // Use the host's own trust store: a static binary carries the CA path of
+    // the distro it was built on, which does not exist elsewhere.
+    if (!cacerts::bundleFile().empty())
+        curl_easy_setopt(c, CURLOPT_CAINFO, cacerts::bundleFile().c_str());
+    else if (!cacerts::bundleDir().empty())
+        curl_easy_setopt(c, CURLOPT_CAPATH, cacerts::bundleDir().c_str());
     if (insecure) curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
     return c;
 }

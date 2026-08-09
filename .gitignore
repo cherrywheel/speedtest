@@ -19,6 +19,10 @@ CompileFlags.txt
 # Binary executable
 SpeedTest
 
+# Release artifacts (docker build -f Dockerfile.static -o dist .)
+dist/
+dist-*/
+
 # Compiled Object files
 *.slo
 *.lo

@@ -36,7 +36,8 @@ static const Style UI;
 
 void banner(){
     std::cout << UI.bold << UI.cyan << "SpeedTest++" << UI.reset
-              << UI.dim << " v" << SpeedTest_VERSION_MAJOR << "." << SpeedTest_VERSION_MINOR << UI.reset
+              << UI.dim << " v" << SpeedTest_VERSION_MAJOR << "." << SpeedTest_VERSION_MINOR
+                       << "." << SpeedTest_VERSION_PATCH << UI.reset
               << std::endl << std::endl;
 }
 
@@ -56,6 +57,12 @@ std::string fmtMbit(double mbps){
     return std::string(buff);
 }
 
+std::string fmtMs(double ms){
+    char buff[32];
+    snprintf(buff, sizeof(buff), "%.2f ms", ms);
+    return std::string(buff);
+}
+
 std::string fmtKm(double km){
     char buff[32];
     snprintf(buff, sizeof(buff), "%.1f km", km);
@@ -70,7 +77,7 @@ void usage(const char* name){
     std::cerr << "optional arguments:" << std::endl;
     std::cerr << "  --help                      Show this message and exit\n";
     std::cerr << "  --latency                   Perform latency test only\n";
-    std::cerr << "  --quality                   Perform quality test only. It includes latency test\n";
+    std::cerr << "  --quality                   Line quality only: latency spread, jitter and packet loss\n";
     std::cerr << "  --download                  Perform download test only. It includes latency test\n";
     std::cerr << "  --upload                    Perform upload test only. It includes latency test\n";
     std::cerr << "  --share                     Generate and provide a URL to the speedtest.net share results image\n";
@@ -83,7 +90,7 @@ void usage(const char* name){
     std::cerr << "  --yandex                    Test against Yandex Internetometer instead of speedtest.net\n";
     std::cerr << "  --city NAME                 Only consider servers whose city/sponsor/host matches NAME\n";
     std::cerr << "  --test-server host:port     Run speed test against a specific server\n";
-    std::cerr << "  --quality-server host:port  Run line quality test against a specific server\n";
+    std::cerr << "  --quality-server host:port  Run the line quality test against a specific server\n";
     std::cerr << "  --output verbose|text|json  Set output type. Default: verbose\n";
 }
 
@@ -362,7 +369,6 @@ int main(const int argc, const char **argv) {
     auto sp = SpeedTest(SPEED_TEST_MIN_SERVER_VERSION_STR);
     IPInfo info;
     ServerInfo serverInfo;
-    ServerInfo serverQualityInfo;
     
     if (programOptions.insecure) {
         sp.setInsecure(programOptions.insecure);
@@ -372,7 +378,17 @@ int main(const int argc, const char **argv) {
         std::cout << "{";
 
     if (!sp.ipInfo(info)){
-        std::cerr << "Unable to retrieve your IP info. Try again later" << std::endl;
+        std::cerr << "Unable to retrieve your IP info";
+        if (!sp.lastError().empty())
+            std::cerr << ": " << sp.lastError();
+        std::cerr << std::endl;
+
+        // The usual cause on a bare server or minimal container image.
+        if (sp.lastError().find("certificate") != std::string::npos
+            || sp.lastError().find("CA") != std::string::npos
+            || sp.lastError().find("SSL") != std::string::npos)
+            std::cerr << "Install ca-certificates on this host, or re-run with --insecure "
+                      << "to skip certificate verification." << std::endl;
         if (programOptions.output_type == OutputType::json)
             std::cout << "\"error\":\"unable to retrieve your ip info\"}" << std::endl;
         return EXIT_FAILURE;
@@ -402,6 +418,14 @@ int main(const int argc, const char **argv) {
         std::cout << "\"lon\":\"" << info.lon << "\",";
         std::cout << "\"isp\":\"" << info.isp << "\"";
         std::cout << "},";
+    }
+
+    if (programOptions.yandex && programOptions.quality){
+        std::cerr << "--quality is not available for --yandex (its probes are HTTP, not a ping protocol)"
+                  << std::endl;
+        if (programOptions.output_type == OutputType::json)
+            std::cout << "\"error\":\"--quality is not available for --yandex\"}" << std::endl;
+        return EXIT_FAILURE;
     }
 
     if (programOptions.yandex){
@@ -642,6 +666,58 @@ int main(const int argc, const char **argv) {
         std::cout << sp.latency() << "\",";
     }
 
+    if (programOptions.quality){
+
+        QualityResult quality;
+        SpeedMeter qualityMeter("Testing line quality (" + std::to_string(SPEED_TEST_QUALITY_SAMPLE_SIZE) + ")",
+                                programOptions.output_type);
+        bool ok = sp.lineQuality(serverInfo, quality, SPEED_TEST_QUALITY_SAMPLE_SIZE,
+                                 [&qualityMeter](bool success){ qualityMeter.tick(success, -1); });
+        qualityMeter.done();
+
+        if (!ok){
+            std::cerr << "Line quality measurement failed." << std::endl;
+            if (programOptions.output_type == OutputType::json)
+                std::cout << "\"error\":\"line quality measurement failed\"}" << std::endl;
+            return EXIT_FAILURE;
+        }
+
+        record.jitter = static_cast<long>(quality.jitter_ms + 0.5);
+
+        char loss[64];
+        snprintf(loss, sizeof(loss), "%.1f %% (%d/%d replies)",
+                 quality.loss_pct, quality.received, quality.sent);
+
+        if (programOptions.output_type == OutputType::verbose){
+            row("Latency", "min " + fmtMs(quality.min_ms) + UI.dim + " \xC2\xB7 " + UI.reset
+                           + "avg " + fmtMs(quality.avg_ms) + UI.dim + " \xC2\xB7 " + UI.reset
+                           + "max " + fmtMs(quality.max_ms));
+            row("Jitter", fmtMs(quality.jitter_ms));
+            row("Loss", loss, quality.loss_pct > 0 ? UI.bold : nullptr);
+        } else if (programOptions.output_type == OutputType::text) {
+            std::cout << "LATENCY_MIN=" << fmtMs(quality.min_ms) << std::endl;
+            std::cout << "LATENCY_AVG=" << fmtMs(quality.avg_ms) << std::endl;
+            std::cout << "LATENCY_MAX=" << fmtMs(quality.max_ms) << std::endl;
+            std::cout << "JITTER=" << fmtMs(quality.jitter_ms) << std::endl;
+            std::cout << "PACKET_LOSS=" << loss << std::endl;
+        } else if (programOptions.output_type == OutputType::json) {
+            char body[256];
+            snprintf(body, sizeof(body),
+                     "\"quality\":{\"min\":\"%.2f\",\"avg\":\"%.2f\",\"max\":\"%.2f\","
+                     "\"jitter\":\"%.2f\",\"sent\":\"%d\",\"received\":\"%d\",\"loss\":\"%.1f\"},",
+                     quality.min_ms, quality.avg_ms, quality.max_ms, quality.jitter_ms,
+                     quality.sent, quality.received, quality.loss_pct);
+            std::cout << body;
+        }
+
+        record.ts = ::time(nullptr);
+        appendHistory(record);
+
+        if (programOptions.output_type == OutputType::json)
+            std::cout << "\"_\":\"only quality requested\"}" << std::endl;
+        return EXIT_SUCCESS;
+    }
+
     long jitter = 0;
     if (sp.jitter(serverInfo, jitter)){
         record.jitter = jitter;
@@ -659,6 +735,8 @@ int main(const int argc, const char **argv) {
     }
 
     if (programOptions.latency) {
+        record.ts = ::time(nullptr);
+        appendHistory(record);
         if (programOptions.output_type == OutputType::json)
             std::cout << "\"_\":\"only latency requested\"}" << std::endl;
         return EXIT_SUCCESS;

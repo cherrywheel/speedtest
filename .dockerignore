@@ -1,0 +1,11 @@
+# Host build artifacts must not leak into the image: a stale CMakeCache.txt
+# points at paths that do not exist in the container.
+CMakeCache.txt
+CMakeFiles/
+Makefile
+cmake_install.cmake
+SpeedTestConfig.h
+SpeedTest
+install_manifest.txt
+dist/
+.git/

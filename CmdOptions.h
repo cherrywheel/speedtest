@@ -21,8 +21,10 @@ typedef struct program_options_t {
     bool list      = false;
     bool last      = false;
     bool yandex    = false;
+    bool quality   = false;
     bool history   = false;
     std::string selected_server = "";
+    std::string quality_server  = "";
     std::string city = "";
     size_t list_count = 25;
     size_t history_count = 10;
@@ -36,6 +38,8 @@ static struct option CmdLongOptions[] = {
         {"upload",      no_argument,       0, 'u' },
         {"share",       no_argument,       0, 's' },
         {"insecure",    no_argument,       0, 'i' },
+        {"quality",     no_argument,       0, 'q' },
+        {"quality-server", required_argument, 0, 'Q' },
         {"select",      no_argument,       0, 'S' },
         {"no-select",   no_argument,       0, 'n' },
         {"list",        optional_argument, 0, 'L' },
@@ -48,7 +52,7 @@ static struct option CmdLongOptions[] = {
         {0,             0,                 0,  0  }
 };
 
-const char *optStr = "hldusiqSnyYL::H::c:t:o:";
+const char *optStr = "hldusiqQ:SnyYL::H::c:t:o:";
 
 bool ParseOptions(const int argc, const char **argv, ProgramOptions& options){
     int long_index =0;
@@ -72,6 +76,13 @@ bool ParseOptions(const int argc, const char **argv, ProgramOptions& options){
                 break;
             case 'i':
                 options.insecure = true;
+                break;
+            case 'q':
+                options.quality  = true;
+                break;
+            case 'Q':
+                options.quality  = true;
+                options.quality_server.append(optarg);
                 break;
             case 'S':
                 options.select    = true;
@@ -132,6 +143,11 @@ bool ParseOptions(const int argc, const char **argv, ProgramOptions& options){
         }
 
     }
+
+    // --quality-server X is just a quality run pinned to one server.
+    if (!options.quality_server.empty() && options.selected_server.empty())
+        options.selected_server = options.quality_server;
+
     return true;
 }
 
