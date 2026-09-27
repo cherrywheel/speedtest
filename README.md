@@ -1,6 +1,6 @@
 # SpeedTest++
 
-A fast, lightweight, and modern C++ command-line speed test client supporting both **speedtest.net** (raw TCP protocol) and **Yandex Internetometer**.
+A fast, lightweight, and modern C++ command-line speed test client supporting **speedtest.net** (raw TCP protocol), **Netflix fast.com** and **Yandex Internetometer**.
 
 ---
 
@@ -10,6 +10,8 @@ A fast, lightweight, and modern C++ command-line speed test client supporting bo
 - **Auto Server Discovery**: Selects the best server based on latency and distance.
 - **Interactive Server Picker**: Choose servers interactively with filter support (`--select`).
 - **Yandex Internetometer Support**: Alternative test mode (`--yandex`) when Speedtest.net is blocked or throttled.
+- **Netflix fast.com Support**: Test against Netflix's Open Connect servers (`--fast`), the ones fast.com picks for your connection. Talks to the fast.com API directly, no browser needed.
+- **Latency Under Load (Bufferbloat)**: Pings the server on a side connection while download and upload saturate the line, and grades how much latency rises (A+ to F).
 - **Result History**: Saves test history to `~/.local/state/speedtest++/history.jsonl` viewable via `--history` or `--last`.
 - **Multiple Output Formats**: Supports `verbose` (TUI/color), `text` (script-friendly), and `json` outputs.
 - **Shareable Results**: Generates speedtest.net result image URLs (`--share`).
@@ -100,6 +102,9 @@ docker run --rm -it speedtest
 # Test using Yandex Internetometer
 ./build/SpeedTest --yandex
 
+# Test using Netflix fast.com
+./build/SpeedTest --fast
+
 # Interactively pick a server
 ./build/SpeedTest --select
 
@@ -137,10 +142,46 @@ docker run --rm -it speedtest
 | `--list[=N]` | List N nearest servers with ping and exit |
 | `--city NAME` | Filter servers matching city/sponsor/host |
 | `--yandex` | Run test against Yandex Internetometer |
+| `--fast` | Run test against Netflix fast.com |
 | `--last` | Show most recent test result without running test |
 | `--history[=N]` | Show last N saved test results |
 | `--output TYPE` | Set output format (`verbose`, `text`, `json`) |
 | `--insecure` | Disable SSL certificate verification |
+
+---
+
+## Latency Under Load
+
+A connection can be fast and still feel sluggish: when the line is busy, a
+router with oversized buffers queues packets for tens or hundreds of
+milliseconds, and calls, games and SSH lag while a download runs. This is
+bufferbloat.
+
+While the download and upload tests run, SpeedTest++ keeps pinging the test
+server on a separate connection. The result card shows the median latency
+during each direction and grades how far it rose above the idle ping, on the
+scale the [Waveform bufferbloat test](https://www.waveform.com/tools/bufferbloat) uses:
+
+```
+  Ping      9 ms
+  ...
+  Loaded    31.20 ms ↓ · 88.45 ms ↑ · bufferbloat C (+79 ms)
+  Data      412.6 MB ↓ · 96.3 MB ↑
+```
+
+| Grade | Latency increase |
+| :--- | :--- |
+| A+ | under 5 ms |
+| A | under 30 ms |
+| B | under 60 ms |
+| C | under 200 ms |
+| D | under 400 ms |
+| F | 400 ms or more |
+
+`Data` is how much the test moved in each direction, useful on metered links.
+Both are also in `--output text` (`LOADED_LATENCY_DOWNLOAD`, `BUFFERBLOAT`,
+`DOWNLOADED_BYTES`, ...) and `--output json` (`loaded_latency`, `bufferbloat`,
+`downloaded`, `uploaded`). The Yandex mode does not measure it yet.
 
 ---
 
@@ -167,6 +208,7 @@ docker run --rm -it speedtest
 - Reworked from https://github.com/taganaka/SpeedTest.git
 - Used repos:
   - For Internetometer: https://github.com/Master290/internetometer-cli
+  - Idea for fast.com mode and latency under load: https://github.com/sindresorhus/fast-cli
 
 ---
 

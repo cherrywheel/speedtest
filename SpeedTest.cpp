@@ -165,16 +165,18 @@ bool SpeedTest::setServer(ServerInfo& server){
 
 }
 
-bool SpeedTest::downloadSpeed(const ServerInfo &server, const TestConfig &config, double& result, std::function<void(bool, double)> cb) {
+bool SpeedTest::downloadSpeed(const ServerInfo &server, const TestConfig &config, double& result,
+                              std::function<void(bool, double)> cb, TransferStats* stats) {
     opFn pfunc = &SpeedTestClient::download;
-    mDownloadSpeed = execute(server, config, pfunc, cb);
+    mDownloadSpeed = execute(server, config, pfunc, cb, stats);
     result = mDownloadSpeed;
     return true;
 }
 
-bool SpeedTest::uploadSpeed(const ServerInfo &server, const TestConfig &config, double& result, std::function<void(bool, double)> cb) {
+bool SpeedTest::uploadSpeed(const ServerInfo &server, const TestConfig &config, double& result,
+                            std::function<void(bool, double)> cb, TransferStats* stats) {
     opFn pfunc = &SpeedTestClient::upload;
-    mUploadSpeed = execute(server, config, pfunc, cb);
+    mUploadSpeed = execute(server, config, pfunc, cb, stats);
     result = mUploadSpeed;
     return true;
 }
@@ -309,7 +311,27 @@ bool SpeedTest::share(const ServerInfo& server, std::string& image_url) {
 
 // private
 
-double SpeedTest::execute(const ServerInfo &server, const TestConfig &config, const opFn &pfunc, std::function<void(bool, double)> cb) {
+// Pings the server on its own connection until `running` drops, so the samples
+// show the latency a saturated link adds on top of the idle ping. The socket
+// timeout keeps a server that stops answering from holding up the test.
+static void sampleLoadedLatency(const ServerInfo &server, const std::atomic<bool> &running,
+                                std::vector<double> &samples) {
+    auto client = SpeedTestClient(server);
+    client.setTimeout(3);
+
+    while (running){
+        long microsec = 0;
+        if (client.connect() && client.pingMicros(microsec))
+            samples.push_back(microsec / 1000.0);
+
+        for (int i = 0; i < 4 && running; i++)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    client.close();
+}
+
+double SpeedTest::execute(const ServerInfo &server, const TestConfig &config, const opFn &pfunc,
+                          std::function<void(bool, double)> cb, TransferStats* stats) {
     std::vector<std::thread> workers;
     double overall_speed = 0;
     std::mutex mtx;
@@ -323,6 +345,12 @@ double SpeedTest::execute(const ServerInfo &server, const TestConfig &config, co
                 std::chrono::steady_clock::now() - wall_start).count();
         return us > 0 ? (live_bytes * 8.0) / us : 0.0;
     };
+
+    std::atomic<bool> transferring(true);
+    std::vector<double> loaded_samples;
+    std::thread prober;
+    if (stats)
+        prober = std::thread(sampleLoadedLatency, std::cref(server), std::cref(transferring), std::ref(loaded_samples));
 
     for (int i = 0; i < config.concurrency; i++) {
         workers.push_back(std::thread([&server, &overall_speed, &pfunc, &config, &mtx, cb, &live_bytes, &live_speed](){
@@ -385,6 +413,15 @@ double SpeedTest::execute(const ServerInfo &server, const TestConfig &config, co
     }
 
     workers.clear();
+
+    transferring = false;
+    if (prober.joinable())
+        prober.join();
+
+    if (stats){
+        stats->bytes = live_bytes;
+        summariseLoaded(loaded_samples, *stats);
+    }
 
     return overall_speed / 1000 / 1000;
 }

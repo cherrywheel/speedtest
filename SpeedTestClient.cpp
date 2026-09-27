@@ -10,6 +10,7 @@
 
 SpeedTestClient::SpeedTestClient(const ServerInfo &serverInfo): mServerInfo(serverInfo),
                                                                                   mSocketFd(0),
+                                                                                  mTimeoutSec(0),
                                                                                   mServerVersion(-1.0){}
 SpeedTestClient::~SpeedTestClient() {
     close();
@@ -255,8 +256,20 @@ bool SpeedTestClient::mkSocket() {
         return false;
     }
 
+    if (mTimeoutSec > 0){
+        struct timeval tv;
+        tv.tv_sec  = mTimeoutSec;
+        tv.tv_usec = 0;
+        ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    }
+
     mSocketFd = fd;
     return true;
+}
+
+void SpeedTestClient::setTimeout(int seconds) {
+    mTimeoutSec = seconds > 0 ? seconds : 0;
 }
 
 
@@ -350,7 +363,9 @@ bool SpeedTestClient::readLine(int &fd, std::string &buffer) {
     char c;
     while(true){
         auto n = read(fd, &c, 1);
-        if (n == -1)
+        // 0 is the peer closing mid-line: without this the loop spins forever
+        // on a stale `c`.
+        if (n <= 0)
             return false;
         if (c == '\n' || c == '\r')
             break;

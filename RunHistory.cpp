@@ -82,13 +82,23 @@ std::string historyFilePath() {
 }
 
 std::string historyJsonLine(const RunRecord& r) {
-    char buf[256];
-    snprintf(buf, sizeof(buf),
-             "{\"ts\":%lld,\"ip\":\"%s\",\"isp\":\"%s\",\"city\":\"%s\",\"server\":\"%s\",\"sponsor\":\"%s\",\"host\":\"%s\",\"distance\":%.2f,\"ping\":%ld,\"jitter\":%ld,\"download\":%.2f,\"upload\":%.2f}",
-             r.ts, jsonEscape(r.ip).c_str(), jsonEscape(r.isp).c_str(), jsonEscape(r.city).c_str(),
-             jsonEscape(r.server_name).c_str(), jsonEscape(r.server_sponsor).c_str(), jsonEscape(r.server_host).c_str(),
-             r.distance, r.ping, r.jitter, r.download, r.upload);
-    return std::string(buf);
+    // The strings are variable length (sponsor names can be long), so the
+    // numbers are formatted on their own rather than into one fixed buffer,
+    // which used to cut long lines off mid-object.
+    char numbers[192];
+    snprintf(numbers, sizeof(numbers),
+             "\"distance\":%.2f,\"ping\":%ld,\"jitter\":%ld,\"download\":%.2f,\"upload\":%.2f,"
+             "\"loaded_down\":%.2f,\"loaded_up\":%.2f}",
+             r.distance, r.ping, r.jitter, r.download, r.upload, r.loaded_down, r.loaded_up);
+
+    return "{\"ts\":" + std::to_string(r.ts)
+           + ",\"ip\":\"" + jsonEscape(r.ip)
+           + "\",\"isp\":\"" + jsonEscape(r.isp)
+           + "\",\"city\":\"" + jsonEscape(r.city)
+           + "\",\"server\":\"" + jsonEscape(r.server_name)
+           + "\",\"sponsor\":\"" + jsonEscape(r.server_sponsor)
+           + "\",\"host\":\"" + jsonEscape(r.server_host)
+           + "\"," + numbers;
 }
 
 bool appendHistory(const RunRecord& record) {
@@ -127,6 +137,8 @@ std::vector<RunRecord> readHistory(size_t last_n) {
         r.jitter         = static_cast<long>(extractNumber(l, "jitter", -1));
         r.download       = extractNumber(l, "download", -1);
         r.upload         = extractNumber(l, "upload", -1);
+        r.loaded_down    = extractNumber(l, "loaded_down", -1);
+        r.loaded_up      = extractNumber(l, "loaded_up", -1);
         if (r.ts > 0) records.push_back(r);
     }
     return records;

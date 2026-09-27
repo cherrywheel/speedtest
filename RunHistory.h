@@ -17,6 +17,8 @@ struct RunRecord {
     long jitter = -1;                 // ms
     double download = -1;             // Mbit/s
     double upload   = -1;             // Mbit/s
+    double loaded_down = -1;          // ms, latency while downloading
+    double loaded_up   = -1;          // ms, latency while uploading
 };
 
 // $XDG_STATE_HOME/speedtest++/history.jsonl (~/.local/state by default).

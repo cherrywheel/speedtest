@@ -4,6 +4,42 @@ All notable changes to this fork are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this fork continues
 from upstream [taganaka/SpeedTest](https://github.com/taganaka/SpeedTest) 1.15.
 
+## [1.18.0] - 2026-09-27
+
+### Added
+
+- **Netflix fast.com mode** (`--fast`), idea from
+  [fast-cli](https://github.com/sindresorhus/fast-cli). Latency, download and
+  upload against the Open Connect servers fast.com assigns to the client.
+  fast-cli drives the web page in a headless Chromium; here the fast.com API is
+  called directly, so there is no browser dependency. The API token is scraped
+  from the page's app bundle, with the long-standing public token as a fallback.
+  Server URLs from the API are only accepted over HTTPS on `*.nflxvideo.net`, and
+  redirects are not followed. The first 2 seconds of each transfer (TCP slow
+  start) are left out of the result. Idle latency is the time to first byte of a
+  zero-length range request on an already open connection, so it does not
+  include a handshake.
+- **Latency under load / bufferbloat**, in the speedtest.net and fast.com modes.
+  While download and upload run, a side connection keeps pinging the server;
+  the median is reported per direction and graded A+ to F by how far it rose
+  above the idle ping (Waveform bufferbloat scale). Saved to the history and
+  shown by `--last`.
+- **Data used** per direction (`Data` row, `DOWNLOADED_BYTES` / `UPLOADED_BYTES`,
+  JSON `downloaded` / `uploaded`).
+- A failed IP lookup caused by DNS now suggests checking the connection.
+
+### Fixed
+
+- `SpeedTestClient::readLine` looped forever at 100% CPU when the server closed
+  the connection mid-line: `read()` returning 0 was not treated as an error.
+- History lines were formatted into a fixed 256-byte buffer, so a long sponsor
+  or ISP name cut the line off mid-object and the speeds after it were lost.
+
+### Changed
+
+- `--yandex --fast` and `--quality` with either mode are rejected before any
+  network request instead of after the IP lookup.
+
 ## [1.17.0] - 2026-08-08
 
 ### Added

@@ -15,6 +15,8 @@
 #include "ServerSelector.h"
 #include "RunHistory.h"
 #include "Internetometer.h"
+#include "FastCom.h"
+#include <algorithm>
 #include <csignal>
 #include <cstring>
 
@@ -69,10 +71,40 @@ std::string fmtKm(double km){
     return std::string(buff);
 }
 
+std::string fmtMB(unsigned long long bytes){
+    char buff[32];
+    snprintf(buff, sizeof(buff), "%.1f MB", bytes / 1e6);
+    return std::string(buff);
+}
+
+#define ARROW_DOWN "\xE2\x86\x93"
+#define ARROW_UP   "\xE2\x86\x91"
+
+// How far latency rises under load, graded on the scale the Waveform
+// bufferbloat test uses.
+const char* bufferbloatGrade(double increase_ms){
+    if (increase_ms < 5)   return "A+";
+    if (increase_ms < 30)  return "A";
+    if (increase_ms < 60)  return "B";
+    if (increase_ms < 200) return "C";
+    if (increase_ms < 400) return "D";
+    return "F";
+}
+
+// "45.10 ms ↓ · 80.30 ms ↑", leaving out a direction that was not measured.
+std::string loadedLine(double down_ms, double up_ms){
+    std::string line;
+    if (down_ms >= 0)
+        line += fmtMs(down_ms) + " " ARROW_DOWN;
+    if (up_ms >= 0)
+        line += (line.empty() ? "" : std::string(UI.dim) + " \xC2\xB7 " + UI.reset) + fmtMs(up_ms) + " " ARROW_UP;
+    return line;
+}
+
 void usage(const char* name){
     std::cerr << "Usage: " << name << " ";
     std::cerr << " [--latency] [--quality] [--download] [--upload] [--share] [--help]\n"
-            "      [--no-select] [--list[=N]] [--city NAME] [--last] [--history[=N]] [--yandex]\n"
+            "      [--no-select] [--list[=N]] [--city NAME] [--last] [--history[=N]] [--yandex] [--fast]\n"
             "      [--test-server host:port] [--output verbose|text|json]\n";
     std::cerr << "optional arguments:" << std::endl;
     std::cerr << "  --help                      Show this message and exit\n";
@@ -88,6 +120,7 @@ void usage(const char* name){
     std::cerr << "  --last                      Show the most recent saved result and exit. No test is run\n";
     std::cerr << "  --history[=N]               Show the last N saved results and exit. Default: 10\n";
     std::cerr << "  --yandex                    Test against Yandex Internetometer instead of speedtest.net\n";
+    std::cerr << "  --fast                      Test against Netflix fast.com instead of speedtest.net\n";
     std::cerr << "  --city NAME                 Only consider servers whose city/sponsor/host matches NAME\n";
     std::cerr << "  --test-server host:port     Run speed test against a specific server\n";
     std::cerr << "  --quality-server host:port  Run the line quality test against a specific server\n";
@@ -111,6 +144,78 @@ void printServer(const ProgramOptions& options, const ServerInfo& server, long l
         std::cout << "\"latency\":\"" << latency << "\",";
         std::cout << "\"host\":\"" << server.host << "\"";
         std::cout << "},";
+    }
+}
+
+// Latency under load and data used, after the transfer tests: what the line
+// does to latency while it is busy (bufferbloat), graded against the idle
+// ping. A null `down`/`up` means that direction was not tested.
+void printLoad(const ProgramOptions& options, double idle_ms,
+               const TransferStats* down, const TransferStats* up, RunRecord& record){
+    double loaded_down = down ? down->loaded_ms : -1;
+    double loaded_up   = up ? up->loaded_ms : -1;
+    record.loaded_down = loaded_down;
+    record.loaded_up   = loaded_up;
+
+    double worst  = std::max(loaded_down, loaded_up);
+    bool graded   = worst >= 0 && idle_ms >= 0;
+    double excess = graded ? std::max(0.0, worst - idle_ms) : 0;
+    std::string grade = graded ? bufferbloatGrade(excess) : "";
+
+    if (options.output_type == OutputType::verbose){
+        std::string sep = std::string(UI.dim) + " \xC2\xB7 " + UI.reset;
+        if (loaded_down >= 0 || loaded_up >= 0){
+            std::string line = loadedLine(loaded_down, loaded_up);
+            if (graded){
+                char extra[32];
+                snprintf(extra, sizeof(extra), " (+%.0f ms)", excess);
+                line += sep + UI.dim + "bufferbloat " + UI.reset
+                        + (grade[0] == 'A' ? UI.green_bold : UI.bold) + grade + UI.reset
+                        + UI.dim + extra + UI.reset;
+            }
+            row("Loaded", line);
+        }
+        std::string data;
+        if (down)
+            data += fmtMB(down->bytes) + " " ARROW_DOWN;
+        if (up)
+            data += (data.empty() ? "" : sep) + fmtMB(up->bytes) + " " ARROW_UP;
+        if (!data.empty())
+            row("Data", data);
+    } else if (options.output_type == OutputType::text) {
+        if (loaded_down >= 0)
+            std::cout << "LOADED_LATENCY_DOWNLOAD=" << fmtMs(loaded_down) << std::endl;
+        if (loaded_up >= 0)
+            std::cout << "LOADED_LATENCY_UPLOAD=" << fmtMs(loaded_up) << std::endl;
+        if (graded)
+            std::cout << "BUFFERBLOAT=" << grade << std::endl;
+        if (down)
+            std::cout << "DOWNLOADED_BYTES=" << down->bytes << std::endl;
+        if (up)
+            std::cout << "UPLOADED_BYTES=" << up->bytes << std::endl;
+    } else if (options.output_type == OutputType::json) {
+        char buff[32];
+        std::vector<std::string> loaded;
+        if (loaded_down >= 0){
+            snprintf(buff, sizeof(buff), "%.2f", loaded_down);
+            loaded.push_back(std::string("\"download\":\"") + buff + "\"");
+        }
+        if (loaded_up >= 0){
+            snprintf(buff, sizeof(buff), "%.2f", loaded_up);
+            loaded.push_back(std::string("\"upload\":\"") + buff + "\"");
+        }
+        if (!loaded.empty()){
+            std::cout << "\"loaded_latency\":{" << loaded[0];
+            for (size_t i = 1; i < loaded.size(); i++)
+                std::cout << "," << loaded[i];
+            std::cout << "},";
+        }
+        if (graded)
+            std::cout << "\"bufferbloat\":\"" << grade << "\",";
+        if (down)
+            std::cout << "\"downloaded\":\"" << down->bytes << "\",";
+        if (up)
+            std::cout << "\"uploaded\":\"" << up->bytes << "\",";
     }
 }
 
@@ -267,6 +372,10 @@ int showLast(const ProgramOptions& options){
         std::cout << "JITTER=" << r.jitter << std::endl;
         std::cout << "DOWNLOAD_SPEED=" << fmtMbit(r.download) << std::endl;
         std::cout << "UPLOAD_SPEED=" << fmtMbit(r.upload) << std::endl;
+        if (r.loaded_down >= 0)
+            std::cout << "LOADED_LATENCY_DOWNLOAD=" << fmtMs(r.loaded_down) << std::endl;
+        if (r.loaded_up >= 0)
+            std::cout << "LOADED_LATENCY_UPLOAD=" << fmtMs(r.loaded_up) << std::endl;
         return EXIT_SUCCESS;
     }
 
@@ -284,6 +393,8 @@ int showLast(const ProgramOptions& options){
     row("Jitter", std::to_string(r.jitter) + " ms");
     row("Download", fmtMbit(r.download), UI.green_bold);
     row("Upload", fmtMbit(r.upload), UI.cyan_bold);
+    if (r.loaded_down >= 0 || r.loaded_up >= 0)
+        row("Loaded", loadedLine(r.loaded_down, r.loaded_up));
     return EXIT_SUCCESS;
 }
 
@@ -341,6 +452,125 @@ int showHistory(const ProgramOptions& options){
     return EXIT_SUCCESS;
 }
 
+// --fast: latency, download and upload against Netflix's Open Connect servers,
+// the ones fast.com picks for this client.
+int runFast(const ProgramOptions& options, RunRecord& record){
+    const bool insecure = options.insecure;
+    FastSession session;
+    std::string error;
+
+    if (!fastGetTargets(session, insecure, error)){
+        std::cerr << "Unable to reach fast.com: " << error << std::endl;
+        if (options.output_type == OutputType::json)
+            std::cout << "\"error\":\"unable to reach fast.com\"}" << std::endl;
+        return EXIT_FAILURE;
+    }
+
+    double ping = -1, jitter = -1;
+    bool haveLatency = fastLatency(session, ping, jitter, insecure);
+    const FastTarget& target = session.targets[session.best];
+
+    std::string where = target.city;
+    if (!target.country.empty())
+        where += (where.empty() ? "" : ", ") + target.country;
+
+    record.server_name    = target.city.empty() ? "fast.com" : "fast.com " + target.city;
+    record.server_sponsor = "Netflix";
+    record.server_host    = target.host;
+
+    if (options.output_type == OutputType::verbose){
+        row("Server", "Netflix fast.com" + (where.empty() ? "" : " \xC2\xB7 " + where), UI.bold);
+        row("Host", target.host, UI.dim);
+    } else if (options.output_type == OutputType::text) {
+        std::cout << "TEST_SERVER_HOST=" << target.host << std::endl;
+        std::cout << "TEST_SERVER_CITY=" << where << std::endl;
+    } else if (options.output_type == OutputType::json) {
+        std::cout << "\"server\":{\"name\":\"fast.com\",\"location\":\"" << where
+                  << "\",\"host\":\"" << target.host << "\"},";
+    }
+
+    if (haveLatency){
+        record.ping   = static_cast<long>(ping + 0.5);
+        record.jitter = static_cast<long>(jitter + 0.5);
+        if (options.output_type == OutputType::verbose){
+            row("Ping", std::to_string(record.ping) + " ms " + UI.dim + "(HTTP)" + UI.reset);
+            row("Jitter", std::to_string(record.jitter) + " ms");
+        } else if (options.output_type == OutputType::text) {
+            std::cout << "LATENCY=" << record.ping << std::endl;
+            std::cout << "JITTER=" << record.jitter << std::endl;
+        } else if (options.output_type == OutputType::json) {
+            std::cout << "\"ping\":\"" << record.ping << "\",";
+            std::cout << "\"jitter\":\"" << record.jitter << "\",";
+        }
+    } else {
+        std::cerr << "Latency measurement is unavailable at this time." << std::endl;
+    }
+
+    if (options.latency){
+        if (options.output_type == OutputType::json)
+            std::cout << "\"_\":\"only latency requested\"}" << std::endl;
+        return haveLatency ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+    const std::string connections = std::to_string(fastConnections(session));
+    TransferStats downStats, upStats;
+    bool didDown = false, didUp = false;
+
+    if (!options.upload){
+        SpeedMeter meter("Testing download speed (" + connections + ")", options.output_type);
+        double down = -1;
+        bool ok = fastDownload(session, down, downStats, error, insecure,
+                               [&meter](bool success, double mbps){ meter.tick(success, mbps); });
+        meter.done();
+        if (!ok){
+            std::cerr << "Download test failed: " << error << std::endl;
+            if (options.output_type == OutputType::json)
+                std::cout << "\"error\":\"download test failed\"}" << std::endl;
+            return EXIT_FAILURE;
+        }
+        didDown = true;
+        record.download = down;
+        if (options.output_type == OutputType::verbose)
+            row("Download", fmtMbit(down), UI.green_bold);
+        else if (options.output_type == OutputType::text)
+            std::cout << "DOWNLOAD_SPEED=" << fmtMbit(down) << std::endl;
+        else if (options.output_type == OutputType::json)
+            std::cout << "\"download\":\"" << std::fixed << (down * 1000 * 1000) << "\",";
+    }
+
+    if (!options.download){
+        SpeedMeter meter("Testing upload speed (" + connections + ")", options.output_type);
+        double up = -1;
+        bool ok = fastUpload(session, up, upStats, error, insecure,
+                             [&meter](bool success, double mbps){ meter.tick(success, mbps); });
+        meter.done();
+        if (!ok){
+            std::cerr << "Upload test failed: " << error << std::endl;
+            if (options.output_type == OutputType::json)
+                std::cout << "\"error\":\"upload test failed\"}" << std::endl;
+            return EXIT_FAILURE;
+        }
+        didUp = true;
+        record.upload = up;
+        if (options.output_type == OutputType::verbose)
+            row("Upload", fmtMbit(up), UI.cyan_bold);
+        else if (options.output_type == OutputType::text)
+            std::cout << "UPLOAD_SPEED=" << fmtMbit(up) << std::endl;
+        else if (options.output_type == OutputType::json)
+            std::cout << "\"upload\":\"" << std::fixed << (up * 1000 * 1000) << "\",";
+    }
+
+    printLoad(options, haveLatency ? ping : -1, didDown ? &downStats : nullptr, didUp ? &upStats : nullptr, record);
+
+    record.ts = ::time(nullptr);
+    if (appendHistory(record) && options.output_type == OutputType::verbose)
+        row("Saved", "view again with SpeedTest --last", UI.dim);
+
+    if (options.output_type == OutputType::json)
+        std::cout << "\"_\":\"all ok\"}" << std::endl;
+    return EXIT_SUCCESS;
+}
+
 int main(const int argc, const char **argv) {
 
     ProgramOptions programOptions;
@@ -363,6 +593,23 @@ int main(const int argc, const char **argv) {
     if (programOptions.history)
         return showHistory(programOptions);
 
+    // Contradicting flags are refused before touching the network.
+    if (programOptions.yandex && programOptions.fast){
+        std::cerr << "--yandex and --fast are separate test services; pick one" << std::endl;
+        if (programOptions.output_type == OutputType::json)
+            std::cout << "{\"error\":\"--yandex and --fast are separate test services\"}" << std::endl;
+        return EXIT_FAILURE;
+    }
+
+    if ((programOptions.yandex || programOptions.fast) && programOptions.quality){
+        const char* mode = programOptions.yandex ? "--yandex" : "--fast";
+        std::cerr << "--quality is not available for " << mode << " (its probes are HTTP, not a ping protocol)"
+                  << std::endl;
+        if (programOptions.output_type == OutputType::json)
+            std::cout << "{\"error\":\"--quality is not available for " << mode << "\"}" << std::endl;
+        return EXIT_FAILURE;
+    }
+
     signal(SIGPIPE, SIG_IGN);
 
 
@@ -382,6 +629,9 @@ int main(const int argc, const char **argv) {
         if (!sp.lastError().empty())
             std::cerr << ": " << sp.lastError();
         std::cerr << std::endl;
+
+        if (sp.lastError().find("resolve") != std::string::npos)
+            std::cerr << "Check your internet connection." << std::endl;
 
         // The usual cause on a bare server or minimal container image.
         if (sp.lastError().find("certificate") != std::string::npos
@@ -404,7 +654,7 @@ int main(const int argc, const char **argv) {
         if (!info.city.empty())
             who += " \xC2\xB7 " + info.city;
         row("IP", who);
-        if (info.country_code == "RU" && !programOptions.yandex)
+        if (info.country_code == "RU" && !programOptions.yandex && !programOptions.fast)
             row("Hint", "\xD0\xB4\xD0\xBB\xD1\x8F \xD0\xA0\xD0\xA4 \xD0\xB5\xD1\x81\xD1\x82\xD1\x8C \xD0\xAF\xD0\xBD\xD0\xB4\xD0\xB5\xD0\xBA\xD1\x81 \xD0\x98\xD0\xBD\xD1\x82\xD0\xB5\xD1\x80\xD0\xBD\xD0\xB5\xD1\x82\xD0\xBE\xD0\xBC\xD0\xB5\xD1\x82\xD1\x80: SpeedTest --yandex", UI.dim);
     } else if (programOptions.output_type == OutputType::text) {
         std::cout << "IP=" << info.ip_address << std::endl;
@@ -420,13 +670,8 @@ int main(const int argc, const char **argv) {
         std::cout << "},";
     }
 
-    if (programOptions.yandex && programOptions.quality){
-        std::cerr << "--quality is not available for --yandex (its probes are HTTP, not a ping protocol)"
-                  << std::endl;
-        if (programOptions.output_type == OutputType::json)
-            std::cout << "\"error\":\"--quality is not available for --yandex\"}" << std::endl;
-        return EXIT_FAILURE;
-    }
+    if (programOptions.fast)
+        return runFast(programOptions, record);
 
     if (programOptions.yandex){
 
@@ -746,10 +991,11 @@ int main(const int argc, const char **argv) {
     SpeedMeter preMeter("Determine line type (" + std::to_string(preflightConfigDownload.concurrency) + ")",
                         programOptions.output_type);
     double preSpeed = 0;
+    TransferStats preStats;   // only its byte count is used: the data moved adds up
     bool preOk = sp.downloadSpeed(serverInfo, preflightConfigDownload, preSpeed,
                                   [&preMeter](bool success, double mbps){
         preMeter.tick(success, mbps);
-    });
+    }, &preStats);
     preMeter.done();
     if (!preOk){
         std::cerr << "Pre-flight check failed." << std::endl;
@@ -770,6 +1016,10 @@ int main(const int argc, const char **argv) {
         row("Line", profile);
     }
 
+    // The download direction always carries the pre-flight's data, even when
+    // only the upload is tested.
+    TransferStats downStats, upStats;
+
     if (!programOptions.upload){
         SpeedMeter downMeter("Testing download speed (" + std::to_string(downloadConfig.concurrency) + ")",
                              programOptions.output_type);
@@ -777,7 +1027,7 @@ int main(const int argc, const char **argv) {
         bool downOk = sp.downloadSpeed(serverInfo, downloadConfig, downloadSpeed,
                                        [&downMeter](bool success, double mbps){
             downMeter.tick(success, mbps);
-        });
+        }, &downStats);
         downMeter.done();
         if (downOk){
             record.download = downloadSpeed;
@@ -801,7 +1051,10 @@ int main(const int argc, const char **argv) {
         }
     }
 
+    downStats.bytes += preStats.bytes;
+
     if (programOptions.download) {
+        printLoad(programOptions, sp.latency(), &downStats, nullptr, record);
         record.ts = ::time(nullptr);
         appendHistory(record);
         if (programOptions.output_type == OutputType::json)
@@ -815,7 +1068,7 @@ int main(const int argc, const char **argv) {
     bool upOk = sp.uploadSpeed(serverInfo, uploadConfig, uploadSpeed,
                                [&upMeter](bool success, double mbps){
         upMeter.tick(success, mbps);
-    });
+    }, &upStats);
     upMeter.done();
     if (upOk){
         record.upload = uploadSpeed;
@@ -839,6 +1092,7 @@ int main(const int argc, const char **argv) {
         return EXIT_FAILURE;
     }
 
+    printLoad(programOptions, sp.latency(), &downStats, &upStats, record);
 
     if (programOptions.share){
         std::string share_it;

@@ -39,8 +39,12 @@ public:
     void setInsecure(bool insecure = false);
     const std::string& lastError() const;
     const long &latency();
-    bool downloadSpeed(const ServerInfo& server, const TestConfig& config, double& result, std::function<void(bool, double)> cb = nullptr);
-    bool uploadSpeed(const ServerInfo& server, const TestConfig& config, double& result, std::function<void(bool, double)> cb = nullptr);
+    // With `stats`, the data moved is counted and a side connection keeps
+    // pinging the server for the whole transfer (latency under load).
+    bool downloadSpeed(const ServerInfo& server, const TestConfig& config, double& result,
+                       std::function<void(bool, double)> cb = nullptr, TransferStats* stats = nullptr);
+    bool uploadSpeed(const ServerInfo& server, const TestConfig& config, double& result,
+                     std::function<void(bool, double)> cb = nullptr, TransferStats* stats = nullptr);
     bool jitter(const ServerInfo& server, long& result, int sample = 40);
     bool lineQuality(const ServerInfo& server, QualityResult& result,
                      int samples = SPEED_TEST_QUALITY_SAMPLE_SIZE, std::function<void(bool)> cb = nullptr);
@@ -53,7 +57,8 @@ private:
     static CURL* curl_setup(CURL* curl = nullptr);
     static size_t writeFunc(void* buf, size_t size, size_t nmemb, void* userp);
     static ServerInfo processServerXMLNode(xmlTextReaderPtr reader);
-    double execute(const ServerInfo &server, const TestConfig &config, const opFn &fnc, std::function<void(bool, double)> cb = nullptr);
+    double execute(const ServerInfo &server, const TestConfig &config, const opFn &fnc,
+                   std::function<void(bool, double)> cb = nullptr, TransferStats* stats = nullptr);
     template <typename T>
         static T deg2rad(T n);
     template <typename T>

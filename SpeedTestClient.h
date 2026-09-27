@@ -32,11 +32,16 @@ public:
     const std::pair<std::string, int> hostport();
     void close();
 
+    // Read/write timeout for this client's sockets, reapplied on reconnect.
+    // 0 (the default) blocks indefinitely, as the transfer code expects.
+    void setTimeout(int seconds);
+
 
 private:
     bool mkSocket();
     ServerInfo mServerInfo;
     int mSocketFd;
+    int mTimeoutSec;
     float mServerVersion;
     std::string mServerVersionString;
     static bool readLine(int& fd, std::string& buffer);

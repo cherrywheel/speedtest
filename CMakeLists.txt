@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.10...3.31)
 project(SpeedTest CXX)
 
 set(SpeedTest_VERSION_MAJOR 1)
-set(SpeedTest_VERSION_MINOR 17)
+set(SpeedTest_VERSION_MINOR 18)
 set(SpeedTest_VERSION_PATCH 0)
 set(SpeedTest_SYSTEM_PROCESSOR ${CMAKE_SYSTEM_PROCESSOR})
 set(SpeedTest_SYSTEM ${CMAKE_SYSTEM})
@@ -47,7 +47,9 @@ set(SOURCE_FILES
         RunHistory.cpp
         RunHistory.h
         Internetometer.cpp
-        Internetometer.h)
+        Internetometer.h
+        FastCom.cpp
+        FastCom.h)
 
 configure_file(
         "${PROJECT_SOURCE_DIR}/SpeedTestConfig.h.in"

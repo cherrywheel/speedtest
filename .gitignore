@@ -49,7 +49,6 @@ dist-*/
 
 # Local keys & IDEs
 .ssh_key*
-.claude/
 .idea/
 .vs/
 .vscode/

@@ -14,7 +14,8 @@ _arguments -s -S \
   {-L,--list=}'[list the nearest servers with their ping and exit]::server count:' \
   {-y,--last}'[show the most recent saved result, no test]' \
   {-H,--history=}'[show the last N saved results, no test]::result count:' \
-  {-Y,--yandex}'[test against Yandex Internetometer (for RU networks)]' \
+  '(-F --fast)'{-Y,--yandex}'[test against Yandex Internetometer (for RU networks)]' \
+  '(-Y --yandex)'{-F,--fast}'[test against Netflix fast.com]' \
   {-c,--city=}'[only servers matching this city/sponsor/host]:name:' \
   {-t,--test-server=}'[run against a specific server]:host\:port:_hosts' \
   {-Q,--quality-server=}'[run the line quality test against a specific server]:host\:port:_hosts' \

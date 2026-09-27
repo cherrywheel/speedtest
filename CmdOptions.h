@@ -21,6 +21,7 @@ typedef struct program_options_t {
     bool list      = false;
     bool last      = false;
     bool yandex    = false;
+    bool fast      = false;
     bool quality   = false;
     bool history   = false;
     std::string selected_server = "";
@@ -45,6 +46,7 @@ static struct option CmdLongOptions[] = {
         {"list",        optional_argument, 0, 'L' },
         {"last",        no_argument,       0, 'y' },
         {"yandex",      no_argument,       0, 'Y' },
+        {"fast",        no_argument,       0, 'F' },
         {"history",     optional_argument, 0, 'H' },
         {"city",        required_argument, 0, 'c' },
         {"test-server", required_argument, 0, 't' },
@@ -52,7 +54,7 @@ static struct option CmdLongOptions[] = {
         {0,             0,                 0,  0  }
 };
 
-const char *optStr = "hldusiqQ:SnyYL::H::c:t:o:";
+const char *optStr = "hldusiqQ:SnyYFL::H::c:t:o:";
 
 bool ParseOptions(const int argc, const char **argv, ProgramOptions& options){
     int long_index =0;
@@ -106,6 +108,9 @@ bool ParseOptions(const int argc, const char **argv, ProgramOptions& options){
                 break;
             case 'Y':
                 options.yandex   = true;
+                break;
+            case 'F':
+                options.fast     = true;
                 break;
             case 'H':
                 options.history  = true;

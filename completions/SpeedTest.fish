@@ -16,6 +16,7 @@ complete -c SpeedTest -s L -l list      -d 'List the nearest servers with their 
 complete -c SpeedTest -s y -l last      -d 'Show the most recent saved result, no test'
 complete -c SpeedTest -s H -l history   -d 'Show the last N saved results, no test'
 complete -c SpeedTest -s Y -l yandex    -d 'Test against Yandex Internetometer (for RU networks)'
+complete -c SpeedTest -s F -l fast      -d 'Test against Netflix fast.com'
 
 complete -c SpeedTest -s c -l city -x   -d 'Only servers matching this city/sponsor/host'
 complete -c SpeedTest -s t -l test-server -x -d 'Run against a specific host:port'
