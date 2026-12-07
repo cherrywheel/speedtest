@@ -19,6 +19,7 @@ complete -c SpeedTest -s Y -l yandex    -d 'Test against Yandex Internetometer (
 complete -c SpeedTest -s F -l fast      -d 'Test against Netflix fast.com'
 
 complete -c SpeedTest -s c -l city -x   -d 'Only servers matching this city/sponsor/host'
+complete -c SpeedTest -l location -x    -d 'Use these LAT,LON coordinates instead of the IP location'
 complete -c SpeedTest -s t -l test-server -x -d 'Run against a specific host:port'
 complete -c SpeedTest -l quality-server   -x -d 'Line quality test against a specific host:port'
 complete -c SpeedTest -s o -l output -x -a 'verbose\t"Human readable (default)" text\t"KEY=value lines" json\t"Single JSON object"' -d 'Output type'

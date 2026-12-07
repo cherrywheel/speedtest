@@ -27,6 +27,7 @@ typedef struct program_options_t {
     std::string selected_server = "";
     std::string quality_server  = "";
     std::string city = "";
+    std::string location = "";
     size_t list_count = 25;
     size_t history_count = 10;
     OutputType output_type = OutputType::verbose;
@@ -49,6 +50,7 @@ static struct option CmdLongOptions[] = {
         {"fast",        no_argument,       0, 'F' },
         {"history",     optional_argument, 0, 'H' },
         {"city",        required_argument, 0, 'c' },
+        {"location",    required_argument, 0, 1001 },
         {"test-server", required_argument, 0, 't' },
         {"output",      required_argument, 0, 'o' },
         {0,             0,                 0,  0  }
@@ -125,6 +127,9 @@ bool ParseOptions(const int argc, const char **argv, ProgramOptions& options){
                 break;
             case 'c':
                 options.city.append(optarg);
+                break;
+            case 1001:
+                options.location = optarg;
                 break;
             case 't':
                 options.selected_server.append(optarg);

@@ -27,9 +27,16 @@ from upstream [taganaka/SpeedTest](https://github.com/taganaka/SpeedTest) 1.15.
 - **Data used** per direction (`Data` row, `DOWNLOADED_BYTES` / `UPLOADED_BYTES`,
   JSON `downloaded` / `uploaded`).
 - A failed IP lookup caused by DNS now suggests checking the connection.
+- `--location LAT,LON` sets the client coordinates by hand. They are used for the
+  server list and for distances, for hosts where GeoIP is wrong.
+- `--city NAME` asks speedtest.net to search for NAME when no server in the
+  fetched list matches.
 
 ### Fixed
 
+- The server list is requested with the client's coordinates. speedtest.net
+  picks servers from its own GeoIP of the caller, so a host whose location it got
+  wrong (a VPS in one country placed in another) was given servers far away.
 - `SpeedTestClient::readLine` looped forever at 100% CPU when the server closed
   the connection mid-line: `read()` returning 0 was not treated as an error.
 - History lines were formatted into a fixed 256-byte buffer, so a long sponsor

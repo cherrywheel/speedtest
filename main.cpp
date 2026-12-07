@@ -105,7 +105,7 @@ void usage(const char* name){
     std::cerr << "Usage: " << name << " ";
     std::cerr << " [--latency] [--quality] [--download] [--upload] [--share] [--help]\n"
             "      [--no-select] [--list[=N]] [--city NAME] [--last] [--history[=N]] [--yandex] [--fast]\n"
-            "      [--test-server host:port] [--output verbose|text|json]\n";
+            "      [--test-server host:port] [--output verbose|text|json] [--location LAT,LON]\n";
     std::cerr << "optional arguments:" << std::endl;
     std::cerr << "  --help                      Show this message and exit\n";
     std::cerr << "  --latency                   Perform latency test only\n";
@@ -122,6 +122,7 @@ void usage(const char* name){
     std::cerr << "  --yandex                    Test against Yandex Internetometer instead of speedtest.net\n";
     std::cerr << "  --fast                      Test against Netflix fast.com instead of speedtest.net\n";
     std::cerr << "  --city NAME                 Only consider servers whose city/sponsor/host matches NAME\n";
+    std::cerr << "  --location LAT,LON          Use these coordinates instead of your IP location for the server list and distances\n";
     std::cerr << "  --test-server host:port     Run speed test against a specific server\n";
     std::cerr << "  --quality-server host:port  Run the line quality test against a specific server\n";
     std::cerr << "  --output verbose|text|json  Set output type. Default: verbose\n";
@@ -302,9 +303,35 @@ private:
     std::mutex mMutex;
 };
 
+// Parses "LAT,LON" for --location. Both values must be plain numbers within range.
+bool parseLocation(const std::string& text, float& lat, float& lon){
+    const char* start = text.c_str();
+    char* end = nullptr;
+    double la = strtod(start, &end);
+    if (end == start || *end != ',')
+        return false;
+    const char* lon_start = end + 1;
+    double lo = strtod(lon_start, &end);
+    if (end == lon_start || *end != '\0')
+        return false;
+    if (!(la >= -90.0 && la <= 90.0) || !(lo >= -180.0 && lo <= 180.0))
+        return false;
+    lat = static_cast<float>(la);
+    lon = static_cast<float>(lo);
+    return true;
+}
+
+// Servers matching --city. When the fetched list has none, speedtest.net is asked to search for the name.
+std::vector<ServerInfo> matchServers(SpeedTest& sp, const std::vector<ServerInfo>& serverList, const std::string& city){
+    auto candidates = filterServers(serverList, city);
+    if (candidates.empty() && !city.empty())
+        candidates = sp.serversMatching(city);
+    return candidates;
+}
+
 // Handles --list: prints the nearest servers with a measured ping, then exits.
-int listServers(const ProgramOptions& options, const std::vector<ServerInfo>& serverList, const IPInfo& client){
-    auto candidates = filterServers(serverList, options.city);
+int listServers(const ProgramOptions& options, SpeedTest& sp, const std::vector<ServerInfo>& serverList, const IPInfo& client){
+    auto candidates = matchServers(sp, serverList, options.city);
 
     if (candidates.empty()){
         std::cerr << "No server matches \"" << options.city << "\"" << std::endl;
@@ -610,12 +637,24 @@ int main(const int argc, const char **argv) {
         return EXIT_FAILURE;
     }
 
+    float location_lat = 0, location_lon = 0;
+    if (!programOptions.location.empty() && !parseLocation(programOptions.location, location_lat, location_lon)){
+        std::cerr << "--location expects LAT,LON with LAT in [-90, 90] and LON in [-180, 180]: "
+                  << programOptions.location << std::endl;
+        if (programOptions.output_type == OutputType::json)
+            std::cout << "{\"error\":\"--location expects LAT,LON with LAT in [-90, 90] and LON in [-180, 180]\"}" << std::endl;
+        return EXIT_FAILURE;
+    }
+
     signal(SIGPIPE, SIG_IGN);
 
 
     auto sp = SpeedTest(SPEED_TEST_MIN_SERVER_VERSION_STR);
     IPInfo info;
     ServerInfo serverInfo;
+
+    if (!programOptions.location.empty())
+        sp.setLocation(location_lat, location_lon);
     
     if (programOptions.insecure) {
         sp.setInsecure(programOptions.insecure);
@@ -779,7 +818,7 @@ int main(const int argc, const char **argv) {
     }
 
     if (programOptions.list)
-        return listServers(programOptions, serverList, info);
+        return listServers(programOptions, sp, serverList, info);
 
     if (programOptions.select && programOptions.no_select){
         std::cerr << "--select and --no-select contradict each other" << std::endl;
@@ -834,7 +873,19 @@ int main(const int argc, const char **argv) {
 
     } else if (pickInteractively){
 
-        if (!selectServerInteractive(serverList, info, programOptions.city,
+        // Nothing in the fetched list matches --city: offer what speedtest.net
+        // finds for that name instead, unfiltered (the search already matched).
+        auto pickFrom = serverList;
+        auto pickFilter = programOptions.city;
+        if (!pickFilter.empty() && filterServers(serverList, pickFilter).empty()){
+            auto found = sp.serversMatching(pickFilter);
+            if (!found.empty()){
+                pickFrom = found;
+                pickFilter.clear();
+            }
+        }
+
+        if (!selectServerInteractive(pickFrom, info, pickFilter,
                                      SPEED_TEST_MIN_SERVER_VERSION_STR, serverInfo)){
             std::cerr << "No server selected." << std::endl;
             if (programOptions.output_type == OutputType::json)
@@ -853,7 +904,7 @@ int main(const int argc, const char **argv) {
 
     } else {
 
-        auto candidates = filterServers(serverList, programOptions.city);
+        auto candidates = matchServers(sp, serverList, programOptions.city);
 
         if (candidates.empty()){
             std::cerr << "No server matches \"" << programOptions.city << "\". "

@@ -17,6 +17,7 @@ _arguments -s -S \
   '(-F --fast)'{-Y,--yandex}'[test against Yandex Internetometer (for RU networks)]' \
   '(-Y --yandex)'{-F,--fast}'[test against Netflix fast.com]' \
   {-c,--city=}'[only servers matching this city/sponsor/host]:name:' \
+  '--location=[use these LAT,LON coordinates instead of the IP location]:lat\,lon:' \
   {-t,--test-server=}'[run against a specific server]:host\:port:_hosts' \
   {-Q,--quality-server=}'[run the line quality test against a specific server]:host\:port:_hosts' \
   {-o,--output=}'[output type]:type:((verbose\:"human readable (default)" text\:"KEY=value lines" json\:"single JSON object"))'

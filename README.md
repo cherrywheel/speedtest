@@ -114,6 +114,9 @@ docker run --rm -it speedtest
 # Filter servers by city/sponsor
 ./build/SpeedTest --city "Frankfurt"
 
+# Pick servers near a location instead of the one GeoIP reports for this machine
+./build/SpeedTest --location 35.22,-80.84 --list
+
 # Perform download test only
 ./build/SpeedTest --download
 
@@ -140,7 +143,8 @@ docker run --rm -it speedtest
 | `--select` | Interactively select server from list |
 | `--no-select` | Automatically pick lowest-ping server |
 | `--list[=N]` | List N nearest servers with ping and exit |
-| `--city NAME` | Filter servers matching city/sponsor/host |
+| `--city NAME` | Filter servers matching city/sponsor/host. If none are in the list, speedtest.net is searched for NAME |
+| `--location LAT,LON` | Use these coordinates instead of the IP location, for the server list and distances |
 | `--yandex` | Run test against Yandex Internetometer |
 | `--fast` | Run test against Netflix fast.com |
 | `--last` | Show most recent test result without running test |

@@ -33,6 +33,10 @@ public:
     static std::vector<std::string> splitString(const std::string& instr, char separator);
     bool ipInfo(IPInfo& info);
     const std::vector<ServerInfo>& serverList();
+    // Servers whose name, sponsor or host match `query`, as speedtest.net searches for them.
+    std::vector<ServerInfo> serversMatching(const std::string& query);
+    // Use these coordinates instead of the ones GeoIP gives for the client.
+    void setLocation(float lat, float lon);
     const ServerInfo bestServer(int sample_size = 5, std::function<void(bool)> cb = nullptr);
     const ServerInfo bestServerWithin(const std::vector<ServerInfo>& candidates, int sample_size = 5, std::function<void(bool)> cb = nullptr);
     bool setServer(ServerInfo& server);
@@ -70,6 +74,9 @@ private:
     double mUploadSpeed;
     double mDownloadSpeed;
     std::string mMinSupportedServer;
+    bool mHasLocation = false;
+    float mLocationLat = 0;
+    float mLocationLon = 0;
     // Must default to on: an uninitialised value made certificate
     // verification depend on whatever was on the stack.
     bool strict_ssl_verify = true;

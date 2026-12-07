@@ -2,6 +2,8 @@
 #include <initializer_list>
 #include <iomanip>
 #include <atomic>
+#include <locale>
+#include <sstream>
 #include "SpeedTest.h"
 #include "MD5Util.h"
 #include "CaCerts.h"
@@ -47,6 +49,10 @@ bool SpeedTest::ipInfo(IPInfo& info) {
             mIpInfo.city = values["city"];
             mIpInfo.country_code = values["country_code"];
         } catch(...) {}
+        if (mHasLocation) {
+            mIpInfo.lat = mLocationLat;
+            mIpInfo.lon = mLocationLon;
+        }
         values.clear();
         oss.clear();
         info = mIpInfo;
@@ -56,16 +62,39 @@ bool SpeedTest::ipInfo(IPInfo& info) {
     return false;
 }
 
+void SpeedTest::setLocation(float lat, float lon) {
+    mHasLocation = true;
+    mLocationLat = lat;
+    mLocationLon = lon;
+    // Already looked up: the cached copy must reflect the override too.
+    if (!mIpInfo.ip_address.empty()) {
+        mIpInfo.lat = lat;
+        mIpInfo.lon = lon;
+    }
+}
+
 const std::vector<ServerInfo>& SpeedTest::serverList() {
     if (!mServerList.empty())
         return mServerList;
 
     int http_code = 0;
 
+    // speedtest.net picks the servers from its own GeoIP of the caller, which can
+    // be far off (a VPS in one country can be placed in another). Passing our
+    // coordinates makes it return the servers around the place we know we are in.
+    std::string url = SPEED_TEST_SERVER_LIST_JSON_URL;
+    IPInfo info;
+    if (ipInfo(info) && (info.lat != 0 || info.lon != 0)) {
+        std::ostringstream coords;
+        coords.imbue(std::locale::classic());
+        coords << std::fixed << std::setprecision(4) << "&lat=" << info.lat << "&lon=" << info.lon;
+        url += coords.str();
+    }
+
     // The JSON endpoint returns every server around the client (~70), while the
     // legacy XML one only ever returns the 10 it picks itself. Keep the latter
     // as a fallback in case the JSON API changes shape or gets blocked.
-    if (fetchServersJson(SPEED_TEST_SERVER_LIST_JSON_URL, mServerList, http_code) && !mServerList.empty()){
+    if (fetchServersJson(url, mServerList, http_code) && !mServerList.empty()){
         return mServerList;
     }
 
@@ -131,6 +160,20 @@ bool SpeedTest::fetchServersJson(const std::string &url, std::vector<ServerInfo>
     return !target.empty();
 }
 
+
+std::vector<ServerInfo> SpeedTest::serversMatching(const std::string& query) {
+    CURL* escaper = curl_easy_init();
+    char* escaped = curl_easy_escape(escaper, query.c_str(), static_cast<int>(query.size()));
+    std::string url = std::string(SPEED_TEST_SERVER_LIST_JSON_URL) + "&search=" + (escaped ? escaped : "");
+    if (escaped)
+        curl_free(escaped);
+    curl_easy_cleanup(escaper);
+
+    std::vector<ServerInfo> found;
+    int http_code = 0;
+    fetchServersJson(url, found, http_code);
+    return found;
+}
 
 const ServerInfo SpeedTest::bestServer(const int sample_size, std::function<void(bool)> cb) {
     return bestServerWithin(serverList(), sample_size, cb);
