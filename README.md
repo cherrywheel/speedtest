@@ -20,6 +20,16 @@ A fast, lightweight, and modern C++ command-line speed test client supporting **
 
 ## Installation & Building
 
+### Quick install
+
+One line for Debian/Ubuntu, Fedora/RHEL/Alma/Rocky, CentOS 7, Arch, openSUSE, Alpine, Void and macOS. It installs the build dependencies, builds from source and installs to `/usr/local`. A menu offers install, update and uninstall:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cherrywheel/speedtest/main/install.sh | sh
+```
+
+Without the menu: `... | sh -s -- install`, `update` or `uninstall`. `REF=<branch or tag>` and `PREFIX=<dir>` change what is built and where it goes.
+
 ### 1. Install System Dependencies
 
 #### Ubuntu / Debian / Linux Mint
