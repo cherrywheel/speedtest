@@ -17,6 +17,12 @@ from upstream [taganaka/SpeedTest](https://github.com/taganaka/SpeedTest) 1.15.
   slowest quarter of chunks dropped, were added up. Checked against the
   interface byte counter: 288.7 against 289 Mbit/s down, 295.6 against 295 up.
 
+- Wrong location when ipapi.is misplaces the address (a server in Frankfurt was put
+  in Virginia, so servers across the ocean were tested). The location is now
+  cross-checked with ipwho.is, and the country reported by Cloudflare decides
+  when the two disagree.
+- The provider name was empty since ipapi.is changed its answer format.
+
 ### Changed
 
 - Candidate servers are probed in parallel instead of one by one.

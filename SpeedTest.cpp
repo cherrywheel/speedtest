@@ -50,6 +50,7 @@ bool SpeedTest::ipInfo(IPInfo& info) {
             mIpInfo.city = values["city"];
             mIpInfo.country_code = values["country_code"];
         } catch(...) {}
+        crossCheckLocation(mIpInfo, values["country"]);
         if (mHasLocation) {
             mIpInfo.lat = mLocationLat;
             mIpInfo.lon = mLocationLon;
@@ -61,6 +62,61 @@ bool SpeedTest::ipInfo(IPInfo& info) {
     }
 
     return false;
+}
+
+// GeoIP databases can place an address on the wrong continent (a VPS range that
+// changed hands), and then every "nearby" server is an ocean away. A second
+// database is asked as well; when the two are far apart and name different
+// countries, the country Cloudflare sees decides. Any failure here leaves the
+// first answer as it was.
+void SpeedTest::crossCheckLocation(IPInfo& info, const std::string& country) {
+    const float  far_apart_km = 500;
+    const long   timeout_sec  = 5;
+
+    std::stringstream oss;
+    if (httpGet(SPEED_TEST_IP_INFO_ALT_API_URL, oss, nullptr, timeout_sec) != CURLE_OK)
+        return;
+
+    IPInfo other = IPInfo();
+    std::string other_country;
+    try {
+        json::JSON obj = json::JSON::Load(oss.str());
+        if (!obj["success"].ToBool())
+            return;
+        other.lat          = std::stof(obj["latitude"].dump());
+        other.lon          = std::stof(obj["longitude"].dump());
+        other.city         = obj["city"].ToString();
+        other.country_code = obj["country_code"].ToString();
+        other_country      = obj["country"].ToString();
+    } catch(...) {
+        return;
+    }
+    if (other.country_code.empty())
+        return;
+
+    const bool same_country = info.country_code.empty() ? country == other_country
+                                                        : info.country_code == other.country_code;
+    if (same_country){
+        info.country_code = other.country_code;
+        return;
+    }
+
+    const bool unknown = info.lat == 0 && info.lon == 0;
+    if (!unknown && harversine(std::make_pair(info.lat, info.lon), std::make_pair(other.lat, other.lon)) < far_apart_km)
+        return;
+
+    std::stringstream trace;
+    if (!unknown){
+        if (httpGet(SPEED_TEST_IP_COUNTRY_URL, trace, nullptr, timeout_sec) != CURLE_OK)
+            return;
+        if (("\n" + trace.str()).find("\nloc=" + other.country_code + "\n") == std::string::npos)
+            return;
+    }
+
+    info.lat          = other.lat;
+    info.lon          = other.lon;
+    info.city         = other.city;
+    info.country_code = other.country_code;
 }
 
 void SpeedTest::setLocation(float lat, float lon) {
@@ -615,7 +671,10 @@ std::map<std::string, std::string> SpeedTest::parseJSON(const std::string &data)
     try {
         map["ip_address"] = obj["ip"].ToString();
 
-        map["isp"] = firstOf({obj["company"]["name"].ToString(),
+        // Plain strings go first: indexing into one turns it into an object
+        // and loses the value.
+        map["isp"] = firstOf({obj["company"].ToString(),
+                              obj["company"]["name"].ToString(),
                               obj["company_name"].ToString(),
                               obj["asn"]["org"].ToString(),
                               obj["asn_org"].ToString()});
@@ -628,6 +687,8 @@ std::map<std::string, std::string> SpeedTest::parseJSON(const std::string &data)
         map["country_code"] = firstOf({obj["location"]["country_code"].ToString(),
                                        obj["cc"].ToString(),
                                        obj["country_code"].ToString()});
+
+        map["country"] = obj["country"].ToString();
     } catch(...) {}
 
     return map;

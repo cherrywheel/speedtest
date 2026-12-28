@@ -11,6 +11,8 @@ set(SpeedTest_USER_AGENT "Mozilla/5.0 ${CMAKE_SYSTEM}; U; ${CMAKE_SYSTEM_PROCESS
 set(SpeedTest_SERVER_LIST_URL "https://www.speedtest.net/speedtest-servers.php")
 set(SpeedTest_SERVER_LIST_JSON_URL "https://www.speedtest.net/api/js/servers?engine=js&limit=100")
 set(SpeedTest_IP_INFO_API_URL "https://api.ipapi.is/")
+set(SpeedTest_IP_INFO_ALT_API_URL "https://ipwho.is/")
+set(SpeedTest_IP_COUNTRY_URL "https://www.cloudflare.com/cdn-cgi/trace")
 set(SpeedTest_API_URL "http://www.speedtest.net/api/api.php")
 set(SpeedTest_API_REFERER "http://c.speedtest.net/flash/speedtest.swf")
 set(SpeedTest_API_KEY "297aae72")

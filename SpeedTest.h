@@ -30,6 +30,7 @@ public:
     CURLcode httpPost(const std::string& url, const std::string& postdata, std::stringstream& os, CURL *handler = nullptr, long timeout = 30);
     static std::map<std::string, std::string> parseQueryString(const std::string& query);
     static std::map<std::string, std::string> parseJSON(const std::string &data);
+    void crossCheckLocation(IPInfo& info, const std::string& country);
     static std::vector<std::string> splitString(const std::string& instr, char separator);
     bool ipInfo(IPInfo& info);
     const std::vector<ServerInfo>& serverList();
