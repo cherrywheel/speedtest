@@ -663,7 +663,17 @@ int main(const int argc, const char **argv) {
     if (programOptions.output_type == OutputType::json)
         std::cout << "{";
 
-    if (!sp.ipInfo(info)){
+    // Yandex tells the address its own servers see; the lookup abroad is only
+    // the fallback, since a VPN with split routing gives it another address.
+    YandexClient yandexClient;
+    const bool fromYandex = programOptions.yandex && yandexGetClient(yandexClient, programOptions.insecure);
+    if (fromYandex) {
+        info.ip_address = yandexClient.ip;
+        info.isp        = yandexClient.isp;
+        info.city       = yandexClient.region;
+    }
+
+    if (!fromYandex && !sp.ipInfo(info)){
         std::cerr << "Unable to retrieve your IP info";
         if (!sp.lastError().empty())
             std::cerr << ": " << sp.lastError();
@@ -689,7 +699,9 @@ int main(const int argc, const char **argv) {
     record.city = info.city;
 
     if (programOptions.output_type == OutputType::verbose){
-        std::string who = info.ip_address + " \xC2\xB7 " + info.isp;
+        std::string who = info.ip_address;
+        if (!info.isp.empty())
+            who += " \xC2\xB7 " + info.isp;
         if (!info.city.empty())
             who += " \xC2\xB7 " + info.city;
         row("IP", who);
@@ -697,14 +709,18 @@ int main(const int argc, const char **argv) {
             row("Hint", "\xD0\xB4\xD0\xBB\xD1\x8F \xD0\xA0\xD0\xA4 \xD0\xB5\xD1\x81\xD1\x82\xD1\x8C \xD0\xAF\xD0\xBD\xD0\xB4\xD0\xB5\xD0\xBA\xD1\x81 \xD0\x98\xD0\xBD\xD1\x82\xD0\xB5\xD1\x80\xD0\xBD\xD0\xB5\xD1\x82\xD0\xBE\xD0\xBC\xD0\xB5\xD1\x82\xD1\x80: SpeedTest --yandex", UI.dim);
     } else if (programOptions.output_type == OutputType::text) {
         std::cout << "IP=" << info.ip_address << std::endl;
-        std::cout << "IP_LAT=" << info.lat << std::endl;
-        std::cout << "IP_LON=" << info.lon << std::endl;
+        if (!fromYandex) {   // Yandex gives a region, not coordinates
+            std::cout << "IP_LAT=" << info.lat << std::endl;
+            std::cout << "IP_LON=" << info.lon << std::endl;
+        }
         std::cout << "PROVIDER=" << info.isp << std::endl;
     } else if (programOptions.output_type == OutputType::json) {
         std::cout << "\"client\":{";
         std::cout << "\"ip\":\""  << info.ip_address << "\",";
-        std::cout << "\"lat\":\"" << info.lat << "\",";
-        std::cout << "\"lon\":\"" << info.lon << "\",";
+        if (!fromYandex) {
+            std::cout << "\"lat\":\"" << info.lat << "\",";
+            std::cout << "\"lon\":\"" << info.lon << "\",";
+        }
         std::cout << "\"isp\":\"" << info.isp << "\"";
         std::cout << "},";
     }

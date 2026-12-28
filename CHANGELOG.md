@@ -4,6 +4,15 @@ All notable changes to this fork are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this fork continues
 from upstream [taganaka/SpeedTest](https://github.com/taganaka/SpeedTest) 1.15.
 
+## [Unreleased]
+
+### Fixed
+
+- `--yandex` shows the address, provider and region Yandex itself sees. They came
+  from a lookup service abroad, so with split VPN routing the VPN's address was
+  shown for a test that ran over the direct connection. Coordinates are left out
+  of the text and JSON output in this mode, since Yandex does not give any.
+
 ## [1.18.0] - 2026-12-29
 
 ### Added

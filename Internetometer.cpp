@@ -18,6 +18,7 @@ namespace {
 
 constexpr const char* USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) SpeedTest++/1.16";
 constexpr const char* PROBES_URL = "https://yandex.ru/internet/api/v0/get-probes";
+constexpr const char* PAGE_URL   = "https://yandex.ru/internet/";
 constexpr int CONCURRENCY        = 4;
 constexpr int TEST_SECONDS       = 8;
 
@@ -139,6 +140,61 @@ bool runParallel(Meter& m, const std::function<void(Meter&)>& op, double& result
 }
 
 } // namespace
+
+// Cuts the JSON object that follows `key` out of the page's embedded state.
+static std::string objectAfter(const std::string& body, const std::string& key) {
+    size_t start = body.find(key + "{");
+    if (start == std::string::npos) return "";
+    start += key.size();
+
+    int depth = 0;
+    bool quoted = false;
+    for (size_t i = start; i < body.size(); ++i) {
+        const char c = body[i];
+        if (quoted) {
+            if (c == '\\') ++i;
+            else if (c == '"') quoted = false;
+        } else if (c == '"') {
+            quoted = true;
+        } else if (c == '{') {
+            ++depth;
+        } else if (c == '}' && --depth == 0) {
+            return body.substr(start, i - start + 1);
+        }
+    }
+    return "";
+}
+
+bool yandexGetClient(YandexClient& client, bool insecure) {
+    CURL* curl = mkHandle(insecure);
+    if (!curl) return false;
+
+    // api/v0/ip answers 127.0.0.1, so the address comes from the page itself.
+    std::string body;
+    curl_easy_setopt(curl, CURLOPT_URL, PAGE_URL);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collectBody);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+
+    CURLcode code = curl_easy_perform(curl);
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    curl_easy_cleanup(curl);
+    if (code != CURLE_OK || status != 200) return false;
+
+    auto field = [&body](const std::string& key, const std::string& name) -> std::string {
+        const std::string object = objectAfter(body, key);
+        if (object.empty()) return "";
+        json::JSON node = json::JSON::Load(object);
+        return node[name].ToString();
+    };
+
+    client.ip = field("\"ip\":", "v4");
+    if (client.ip.empty()) client.ip = field("\"ip\":", "v6");
+    client.isp    = field("\"isp\":", "operatorName");
+    client.region = field("\"clientRegion\":", "name");
+    return !client.ip.empty();
+}
 
 bool yandexGetProbes(YandexProbes& probes, bool insecure) {
     CURL* curl = mkHandle(insecure);
