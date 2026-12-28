@@ -4,30 +4,7 @@ All notable changes to this fork are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); this fork continues
 from upstream [taganaka/SpeedTest](https://github.com/taganaka/SpeedTest) 1.15.
 
-## [Unreleased]
-
-### Fixed
-
-- The live speed read too low during the test (about 230 Mbit/s while the
-  network interface moved 300): it only counted chunks that had finished and
-  included the ramp-up. It now counts bytes as they arrive.
-- The final result is computed the same way as the live speed: bytes moved by all
-  connections over wall-clock time, without the first 2 seconds and the tail
-  where connections finish one by one. Before, per-connection averages, with the
-  slowest quarter of chunks dropped, were added up. Checked against the
-  interface byte counter: 288.7 against 289 Mbit/s down, 295.6 against 295 up.
-
-- Wrong location when ipapi.is misplaces the address (a server in Frankfurt was put
-  in Virginia, so servers across the ocean were tested). The location is now
-  cross-checked with ipwho.is, and the country reported by Cloudflare decides
-  when the two disagree.
-- The provider name was empty since ipapi.is changed its answer format.
-
-### Changed
-
-- Candidate servers are probed in parallel instead of one by one.
-
-## [1.18.0] - 2026-09-27
+## [1.18.0] - 2026-12-29
 
 ### Added
 
@@ -57,6 +34,20 @@ from upstream [taganaka/SpeedTest](https://github.com/taganaka/SpeedTest) 1.15.
 
 ### Fixed
 
+- The live speed read too low during the test (about 230 Mbit/s while the
+  network interface moved 300): it only counted chunks that had finished and
+  included the ramp-up. It now counts bytes as they arrive.
+- The final result is computed the same way as the live speed: bytes moved by all
+  connections over wall-clock time, without the first 2 seconds and the tail
+  where connections finish one by one. Before, per-connection averages, with the
+  slowest quarter of chunks dropped, were added up. Checked against the
+  interface byte counter: 288.7 against 289 Mbit/s down, 295.6 against 295 up.
+
+- Wrong location when ipapi.is misplaces the address (a server in Frankfurt was put
+  in Virginia, so servers across the ocean were tested). The location is now
+  cross-checked with ipwho.is, and the country reported by Cloudflare decides
+  when the two disagree.
+- The provider name was empty since ipapi.is changed its answer format.
 - The server list is requested with the client's coordinates. speedtest.net
   picks servers from its own GeoIP of the caller, so a host whose location it got
   wrong (a VPS in one country placed in another) was given servers far away.
@@ -67,6 +58,7 @@ from upstream [taganaka/SpeedTest](https://github.com/taganaka/SpeedTest) 1.15.
 
 ### Changed
 
+- Candidate servers are probed in parallel instead of one by one.
 - `--yandex --fast` and `--quality` with either mode are rejected before any
   network request instead of after the IP lookup.
 
