@@ -373,20 +373,48 @@ static void sampleLoadedLatency(const ServerInfo &server, const std::atomic<bool
     client.close();
 }
 
+// Runs the transfer on every connection and returns the throughput in Mbit/s:
+// bytes moved by all of them together over wall-clock time. The first seconds
+// (TCP slow start) and the tail, where connections finish one by one and the
+// link is no longer full, are left out.
 double SpeedTest::execute(const ServerInfo &server, const TestConfig &config, const opFn &pfunc,
                           std::function<void(bool, double)> cb, TransferStats* stats) {
-    std::vector<std::thread> workers;
-    double overall_speed = 0;
-    std::mutex mtx;
+    typedef std::chrono::steady_clock Clock;
+    const long ramp_ms       = 2000;
+    const long min_window_us = 1000000;
 
-    // Aggregate live throughput across all workers, for progress reporting:
-    // bytes moved so far over wall-clock time. Bits per microsecond == Mbit/s.
-    std::atomic<unsigned long long> live_bytes(0);
-    auto wall_start = std::chrono::steady_clock::now();
-    auto live_speed = [&live_bytes, &wall_start]() -> double {
-        auto us = std::chrono::duration_cast<std::chrono::microseconds>(
-                std::chrono::steady_clock::now() - wall_start).count();
-        return us > 0 ? (live_bytes * 8.0) / us : 0.0;
+    // Bytes moved at a moment in time, in microseconds since the start.
+    struct Mark { long us; unsigned long long bytes; };
+
+    std::vector<std::thread> workers;
+    std::mutex mtx;
+    std::atomic<unsigned long long> moved(0);
+    const auto wall_start = Clock::now();
+
+    auto mark = [&moved, &wall_start]() -> Mark {
+        Mark m;
+        m.us    = static_cast<long>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - wall_start).count());
+        m.bytes = moved;
+        return m;
+    };
+    // Bits per microsecond == Mbit/s.
+    auto rate = [](const Mark &from, const Mark &to) -> double {
+        return to.us > from.us ? ((to.bytes - from.bytes) * 8.0) / (to.us - from.us) : 0.0;
+    };
+
+    const Mark origin = {0, 0};
+    Mark ramped       = origin;   // taken once the ramp-up is over
+    Mark first_done   = origin;   // taken when the first connection finishes
+    bool has_ramped = false, has_done = false;
+
+    auto live_speed = [&]() -> double {
+        std::lock_guard<std::mutex> lock(mtx);
+        Mark now = mark();
+        if (!has_ramped && now.us >= ramp_ms * 1000){
+            ramped     = now;
+            has_ramped = true;
+        }
+        return rate(has_ramped && now.us - ramped.us >= min_window_us ? ramped : origin, now);
     };
 
     std::atomic<bool> transferring(true);
@@ -395,78 +423,73 @@ double SpeedTest::execute(const ServerInfo &server, const TestConfig &config, co
     if (stats)
         prober = std::thread(sampleLoadedLatency, std::cref(server), std::cref(transferring), std::ref(loaded_samples));
 
+    // Takes the ramp mark on time and keeps the progress line moving, however
+    // long a single chunk takes.
+    std::thread ticker([&]() {
+        while (transferring){
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            double now = live_speed();
+            if (cb && transferring)
+                cb(true, now);
+        }
+    });
+
     for (int i = 0; i < config.concurrency; i++) {
-        workers.push_back(std::thread([&server, &overall_speed, &pfunc, &config, &mtx, cb, &live_bytes, &live_speed](){
-            long start_size = config.start_size;
-            long max_size   = config.max_size;
-            long incr_size  = config.incr_size;
-            long curr_size  = start_size;
+        workers.push_back(std::thread([&]() {
+            long curr_size = config.start_size;
 
             auto spClient = SpeedTestClient(server);
+            spClient.setByteCounter(&moved);
 
-            if (spClient.connect()) {
-                auto start = std::chrono::steady_clock::now();
-                std::vector<double> partial_results;
-                while (curr_size < max_size){
-                    long op_time = 0;
-                    if ((spClient.*pfunc)(curr_size, config.buff_size, op_time)) {
-                        live_bytes += static_cast<unsigned long long>(curr_size);
-                        double metric = (curr_size * 8) / (static_cast<double>(op_time) / 1000);
-                        partial_results.push_back(metric);
-                        if (cb)
-                            cb(true, live_speed());
-                    } else {
-                        if (cb)
-                            cb(false, live_speed());
-                    }
-                    curr_size += incr_size;
-                    auto stop = std::chrono::steady_clock::now();
-                    if (std::chrono::duration_cast<std::chrono::milliseconds>(stop - start).count() > config.min_test_time_ms)
-                        break;
-                }
-
-                spClient.close();
-                std::sort(partial_results.begin(), partial_results.end());
-
-                size_t skip = 0;
-                size_t drop = 0;
-                if (partial_results.size() >= 10){
-                    skip = partial_results.size() / 4;
-                    drop = 2;
-                }
-
-                size_t iter = 0;
-                double real_sum = 0;
-                for (auto it = partial_results.begin() + skip; it != partial_results.end() - drop; ++it ){
-                    iter++;
-                    real_sum += (*it);
-                }
-                mtx.lock();
-                overall_speed += (real_sum / iter);
-                mtx.unlock();
-            } else {
+            if (!spClient.connect()) {
                 if (cb)
                     cb(false, live_speed());
+                return;
             }
-        }));
 
+            auto start = Clock::now();
+            bool ok = false;
+            while (curr_size < config.max_size){
+                long op_time = 0;
+                ok = (spClient.*pfunc)(curr_size, config.buff_size, op_time);
+                if (!ok && cb)
+                    cb(false, live_speed());
+                curr_size += config.incr_size;
+                if (std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count() > config.min_test_time_ms)
+                    break;
+            }
+
+            // A connection that broke says nothing about when the link
+            // stopped being full, so only a clean finish closes the window.
+            if (ok){
+                std::lock_guard<std::mutex> lock(mtx);
+                if (!has_done){
+                    first_done = mark();
+                    has_done   = true;
+                }
+            }
+            spClient.close();
+        }));
     }
     for (auto &t : workers){
         t.join();
     }
-
-    workers.clear();
+    const Mark finish = mark();
 
     transferring = false;
+    ticker.join();
     if (prober.joinable())
         prober.join();
 
     if (stats){
-        stats->bytes = live_bytes;
+        stats->bytes = moved;
         summariseLoaded(loaded_samples, *stats);
     }
 
-    return overall_speed / 1000 / 1000;
+    const Mark end = has_done ? first_done : finish;
+    if (has_ramped && end.us - ramped.us >= min_window_us)
+        return rate(ramped, end);
+    return rate(origin, end);   // too short to cut anything off
 }
 
 template<typename T>

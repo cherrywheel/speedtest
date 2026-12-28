@@ -2,6 +2,7 @@
 #define SPEEDTEST_SPEEDTESTCLIENT_H
 
 
+#include <atomic>
 #include <ctime>
 #include <netdb.h>
 #include <netinet/in.h>
@@ -36,12 +37,17 @@ public:
     // 0 (the default) blocks indefinitely, as the transfer code expects.
     void setTimeout(int seconds);
 
+    // Adds the payload bytes to `counter` as they move, so that throughput can
+    // be read in the middle of a transfer. Not owned; may be shared by clients.
+    void setByteCounter(std::atomic<unsigned long long>* counter);
+
 
 private:
     bool mkSocket();
     ServerInfo mServerInfo;
     int mSocketFd;
     int mTimeoutSec;
+    std::atomic<unsigned long long>* mByteCounter = nullptr;
     float mServerVersion;
     std::string mServerVersionString;
     static bool readLine(int& fd, std::string& buffer);

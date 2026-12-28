@@ -130,6 +130,8 @@ bool SpeedTestClient::download(const long size, const long chunk_size, long &mil
             return false;
         }
         missing += current;
+        if (mByteCounter)
+            *mByteCounter += static_cast<unsigned long long>(current);
     }
 
     auto stop = std::chrono::steady_clock::now();
@@ -167,6 +169,8 @@ bool SpeedTestClient::upload(const long size, const long chunk_size, long &milli
                 return false;
             }
             missing -= w;
+            if (mByteCounter)
+                *mByteCounter += static_cast<unsigned long long>(w);
         } else {
             buff[missing - 1] = '\n';
             w = write(mSocketFd, buff, static_cast<size_t>(missing));
@@ -175,6 +179,8 @@ bool SpeedTestClient::upload(const long size, const long chunk_size, long &milli
                 return false;
             }
             missing -= w;
+            if (mByteCounter)
+                *mByteCounter += static_cast<unsigned long long>(w);
         }
 
     }
@@ -273,6 +279,10 @@ void SpeedTestClient::setTimeout(int seconds) {
 }
 
 
+
+void SpeedTestClient::setByteCounter(std::atomic<unsigned long long>* counter) {
+    mByteCounter = counter;
+}
 
 float SpeedTestClient::version() {
     return mServerVersion;
