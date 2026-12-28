@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <initializer_list>
 #include <iomanip>
@@ -792,47 +793,60 @@ bool SpeedTest::fetchServers(const std::string& url, std::vector<ServerInfo>& ta
     return true;
 }
 
+// Probes the candidates in parallel, nearest first, until sample_size + 2 of them
+// have answered. One at a time this took a minute on a distant server list.
 const ServerInfo SpeedTest::findBestServerWithin(const std::vector<ServerInfo> &serverList, long &latency,
                                                  const int sample_size, std::function<void(bool)> cb) {
+    latency = INT_MAX;
     if (serverList.empty())
         return ServerInfo();
 
-    int i = sample_size;
-    ServerInfo bestServer = serverList[0];
+    const size_t wanted      = static_cast<size_t>(std::max(sample_size, 0)) + 2;
+    const size_t concurrency = std::min<size_t>(6, serverList.size());
 
-    latency = INT_MAX;
+    std::mutex mtx;
+    std::atomic<size_t> next(0), answered(0);
+    size_t best = 0;
 
-    for (auto &server : serverList){
-        auto client = SpeedTestClient(server);
+    std::vector<std::thread> workers;
+    for (size_t w = 0; w < concurrency; w++){
+        workers.push_back(std::thread([&]() {
+            while (answered < wanted){
+                const size_t index = next++;
+                if (index >= serverList.size())
+                    return;
 
-        if (!client.connect()){
-            if (cb)
-                cb(false);
-            continue;
-        }
+                auto client = SpeedTestClient(serverList[index]);
+                client.setTimeout(3);
+                const bool connected = client.connect();
+                if (connected && !client.versionAtLeast(mMinSupportedServer)){
+                    client.close();
+                    continue;
+                }
 
-        if (!client.versionAtLeast(mMinSupportedServer)){
-            client.close();
-            continue;
-        }
+                long current = INT_MAX;
+                const bool ok = connected && testLatency(client, 10, current);
+                if (connected)
+                    client.close();
 
-        long current_latency = LONG_MAX;
-        if (testLatency(client, 20, current_latency)){
-            if (current_latency < latency){
-                latency = current_latency;
-                bestServer = server;
+                std::lock_guard<std::mutex> lock(mtx);
+                if (ok){
+                    answered++;
+                    // On a tie the nearer server wins, whichever answered first.
+                    if (current < latency || (current == latency && index < best)){
+                        latency = current;
+                        best    = index;
+                    }
+                }
+                if (cb)
+                    cb(ok);
             }
-        }
-        client.close();
-        if (cb)
-            cb(true);
-
-        if (i-- < 0){
-            break;
-        }
-
+        }));
     }
-    return bestServer;
+    for (auto &t : workers)
+        t.join();
+
+    return serverList[best];
 }
 
 bool SpeedTest::testLatency(SpeedTestClient &client, const int sample_size, long &latency) {

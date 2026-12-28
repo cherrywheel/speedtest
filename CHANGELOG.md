@@ -17,6 +17,10 @@ from upstream [taganaka/SpeedTest](https://github.com/taganaka/SpeedTest) 1.15.
   slowest quarter of chunks dropped, were added up. Checked against the
   interface byte counter: 288.7 against 289 Mbit/s down, 295.6 against 295 up.
 
+### Changed
+
+- Candidate servers are probed in parallel instead of one by one.
+
 ## [1.18.0] - 2026-09-27
 
 ### Added
